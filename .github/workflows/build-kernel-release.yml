@@ -164,8 +164,8 @@ jobs:
               IFS='-' read -r av kv <<< "$input"
               
               # Build android*-* only for A15 and A16
-              jq_filter="map(select(.os_version == \"A15\" or .os_version == \"A16\")) | map(select(.android_version == \"$av\" and .kernel_version == \"$kv\"))"
-              
+              jq_filter="map(select(.os_version == \"A16\" and .model == \"OP13r\"))"
+
               echo "ℹ️  Android-Kernel filter applied: $av-$kv"
               echo "   Restricted to: A15 and A16 only"
               ;;
