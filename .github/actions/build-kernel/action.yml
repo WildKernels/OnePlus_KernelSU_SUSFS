@@ -2037,7 +2037,42 @@ runs:
           scripts/config --file "$OUT/.config" -d OPLUS_NFC
         fi
 
-        
+        scripts/config --file "$OUT/.config" \
+          -e CFG80211 \
+          -e CFG80211_WEXT \
+          -e MAC80211 \
+          -e MAC80211_MESH \
+          -e USB_NET_DRIVERS \
+          -e WLAN \
+          -e WLAN_VENDOR_ATH \
+          -e ATH_COMMON \
+          -e ATH9K_HW \
+          -e ATH9K_COMMON \
+          -e ATH9K_HTC \
+          -e WLAN_VENDOR_MEDIATEK \
+          -e MT76_CORE \
+          -e MT76_USB \
+          -e MT76x02_LIB \
+          -e MT76x02_USB \
+          -e MT76x0_COMMON \
+          -e MT76x0U \
+          -e MT76x2_COMMON \
+          -e MT76x2U \
+          -e WLAN_VENDOR_RALINK \
+          -e RT2X00 \
+          -e RT2800USB \
+          -e RT2800USB_RT33XX \
+          -e RT2800USB_RT35XX \
+          -e RT2800USB_RT3573 \
+          -e RT2800USB_RT53XX \
+          -e RT2800USB_RT55XX \
+          -e RT2X00_LIB_USB \
+          -e RT2X00_LIB \
+          -e RT2X00_LIB_FIRMWARE \
+          -e RT2X00_LIB_CRYPTO \
+          -e BT \
+          -e BT_HCIBTUSB
+          
         make LD="$COMMON_KERNEL_FOLDER/ld-wrapper" HOSTLD="$COMMON_KERNEL_FOLDER/ld-wrapper" O="$OUT" olddefconfig
         
         KCFLAGS="$KCFLAGS -Wno-error -pipe ${KCFLAGS_EXTRA}"
