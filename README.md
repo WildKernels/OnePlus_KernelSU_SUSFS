@@ -1,5 +1,5 @@
 # 📱 OnePlusOSS Kernel Tracker
-> **Last Update:** Mon Dec  7 05:56:11 UTC 2026 (UTC)
+> **Last Update:** Tue Dec  8 01:11:31 UTC 2026 (UTC)
 Daily automated report for OnePlus Kernel branches.
 ### 📓 Kernel Manifests Report
 <details><summary><b>kernel_manifest</b></summary>
@@ -170,8 +170,8 @@ Daily automated report for OnePlus Kernel branches.
 | oneplus_ace_6t.xml | ✅ |
 
 ---
-#### Branch: `oneplus/sm8850` ✅
-* **Latest Commit:** `ecdd480`
+#### Branch: `oneplus/sm8850` 🔄 Updated
+* **Latest Commit:** `7bd020f`
 
 | File Name | Status |
 | :--- | :--- |
