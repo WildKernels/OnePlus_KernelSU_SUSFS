@@ -55,7 +55,7 @@ runs:
             "clang/host/linux-x86": "clang",
             "prebuilts/rust": "rust",
             "prebuilts/clang-tools": "clang-tools",
-            "kernel/prebuilts/build-tools": "build-tools",
+            "prebuilts/build-tools": "build-tools",
             "AnyKernel3": "AnyKernel3"
         }
         DEBUG = os.environ.get("DEBUG", "false").lower() == "true"
@@ -153,7 +153,12 @@ runs:
                     else:
                         direct_file = f"dynamic_file.tar.gz"
                         archive_path = os.path.join(shm_workspace, direct_file)
-                        aria_cmd = f"aria2c -x1 -s1 --allow-overwrite=true --retry-wait=3 --max-tries=10 -d {shm_workspace} -o {direct_file} {aria_quiet_flags} {aria2_headers} '{url}'"
+
+                        req_headers = aria2_headers
+                        if "git.codelinaro.org" in url:
+                            req_headers += "--header='Referer: https://git.codelinaro.org/' "
+
+                        aria_cmd = f"aria2c -x1 -s1 --allow-overwrite=true --retry-wait=3 --max-tries=10 -d {shm_workspace} -o {direct_file} {aria_quiet_flags} {req_headers} '{url}'"
                         if DEBUG: print(f"  [DIRECT] Fetching: {url}")
                         subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG)
                         extract_cmd = f"tar -I 'pigz -p {NPROC} -b 256' -x --record-size=1M -f {archive_path} -C {path} {strip}"
@@ -211,7 +216,8 @@ runs:
                 url = f"{base_url}/{name}/+archive/{rev}.tar.gz"
                 strip = ""
             elif "git.codelinaro.org" in base_url:
-                url = f"{base_url}/{name}/-/archive/{rev}.tar.gz"
+                short_name = name.rstrip('/').split('/')[-1]
+                url = f"{base_url}/{name}/-/archive/{rev}/{short_name}-{rev}.tar.gz"
                 strip = "--strip-components=1"
             else:
                 continue
