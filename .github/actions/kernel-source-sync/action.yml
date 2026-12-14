@@ -44,6 +44,7 @@ runs:
         import os, shutil
         import time
         import glob
+        import random
         from concurrent.futures import ThreadPoolExecutor
         import requests
         
@@ -152,7 +153,7 @@ runs:
                     else:
                         direct_file = f"dynamic_file.tar.gz"
                         archive_path = os.path.join(shm_workspace, direct_file)
-                        aria_cmd = f"aria2c -x16 -s16 -k1M -j16 --allow-overwrite=true --retry-wait=5 --max-tries=10 -d {shm_workspace} -o {direct_file} {aria_quiet_flags} {aria2_headers} '{url}'"
+                        aria_cmd = f"aria2c -x1 -s1 --allow-overwrite=true --retry-wait=3 --max-tries=10 -d {shm_workspace} -o {direct_file} {aria_quiet_flags} {aria2_headers} '{url}'"
                         if DEBUG: print(f"  [DIRECT] Fetching: {url}")
                         subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG)
                         extract_cmd = f"tar -I 'pigz -p {NPROC} -b 256' -x --record-size=1M -f {archive_path} -C {path} {strip}"
@@ -162,16 +163,17 @@ runs:
                     print(f"Synced {name} successfully! ({duration:.2f}s)")
                     return True
                 except subprocess.CalledProcessError as e:
-                    print(f"  [RETRY {attempt}/{MAX_ATTEMPTS}] {name} failed with exit code {e.returncode}. Command: {e.cmd}")
+                    err_msg = (e.stderr.decode() if e.stderr else "") + (e.stdout.decode() if e.stdout else "")
+                    print(f"  [RETRY {attempt}/{MAX_ATTEMPTS}] {name} failed with exit code {e.returncode}")
                     print(f"  [ERROR] Command failed for {name}: {e.cmd}")
-                    print(f"   Stderr: {e.stderr.decode() if e.stderr else 'No stderr'}")
+                    print(f"  [ERROR OUTPUT]: {err_msg.strip() or 'No output'}")
                     if attempt < MAX_ATTEMPTS:
-                        time.sleep(5)
+                        time.sleep(random.uniform(2, 6) * attempt)
                 except Exception as e:
-                    print(f"  [RETRY {attempt}/{MAX_ATTEMPTS}] {name} failed with exit code {e.returncode}. Command: {e.cmd}")
+                    print(f"  [RETRY {attempt}/{MAX_ATTEMPTS}] {name} failed with error: {str(e)}")
                     print(f"  [ERROR] Failed to sync {name}")
                     if attempt < MAX_ATTEMPTS:
-                        time.sleep(5)
+                        time.sleep(random.uniform(2, 6) * attempt)
                 finally:
                     if os.path.exists(shm_workspace):
                         shutil.rmtree(shm_workspace, ignore_errors=True)
