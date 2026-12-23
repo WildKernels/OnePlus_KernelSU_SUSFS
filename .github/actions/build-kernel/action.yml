@@ -151,6 +151,7 @@ runs:
         ds="$OP_DS"
         ntsync="$OP_NTSYNC"
         sdp900ma="$OP_SDP900MA"
+        plc="$OP_PLC"
         usbadb_gate="$OP_USBADB_GATE"
         blacklist_modules="$OP_BLACKLIST_MODULES"
         optimize='${{ inputs.optimize_level }}'
@@ -310,6 +311,12 @@ runs:
           errors+=("Input 'sdp900ma' cannot be empty")
         elif [[ "$sdp900ma" != "true" && "$sdp900ma" != "false" ]]; then
           errors+=("Input 'sdp900ma' contains invalid characters. Allowed: 'true' or 'false'. Got: '$sdp900ma'")
+        fi
+
+        if [[ -z "$plc" ]]; then
+          errors+=("Input 'plc' cannot be empty")
+        elif [[ "$plc" != "true" && "$plc" != "false" ]]; then
+          errors+=("Input 'plc' contains invalid characters. Allowed: 'true' or 'false'. Got: '$plc'")
         fi
 
         if [[ -z "$usbadb_gate" ]]; then
@@ -1448,6 +1455,17 @@ runs:
         echo "✅ Faster SDP Charging support patch applied"
         echo "::endgroup::"
 
+    - name: Enable OPlus PLC bypass charging
+      if: ${{ env.OP_PLC == 'true' && (env.KERNEL_VER == '5.10' || env.KERNEL_VER == '5.15') }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Add Oplus PLC support"
+        cd "$COMMON_KERNEL_FOLDER"
+        patch -p1 < "$KERNEL_PATCHES_FOLDER/oneplus/0002-misc-oplus-plc-enable.patch"
+        echo "✅ Oplus PLC support patch applied"
+        echo "::endgroup::"
+
     - name: Add USB based ADB gating support
       if: ${{ env.OP_USBADB_GATE == 'true' }}
       shell: bash
@@ -2409,6 +2427,7 @@ runs:
           echo "NTSync: ${{ env.OP_NTSYNC }}"
           echo "Droidspaces: ${{ env.OP_DS }}"
           echo "Faster SDP Charging Support: ${{ env.OP_SDP900MA }}"
+          echo "Oplus PLC Support: ${{ env.OP_PLC }}"
           echo "USB based ADB gating support: ${{ env.OP_USBADB_GATE }}"
           echo ""
           echo "Image SHA256: ${{ steps.collect_stats.outputs.image_sha256 }}"
@@ -2478,6 +2497,7 @@ runs:
           echo "| **NTSync** | ${{ env.OP_NTSYNC }} |"
           echo "| **Droidspaces** | ${{ env.OP_DS }} |"
           echo "| **Faster SDP Charging Support** | ${{ env.OP_SDP900MA }} |"
+          echo "| **Oplus PLC Support** | ${{ env.OP_PLC }} |"
           echo "| **USB based ADB gating support** | ${{ env.OP_USBADB_GATE }} |"
           
           echo ""
