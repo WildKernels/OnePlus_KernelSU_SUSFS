@@ -713,6 +713,15 @@ jobs:
             fi
             echo "✅ KSU setup snapshot: $out_name ($(du -h "artifacts/${out_name}" | cut -f1))"
           done
+          # --- BBG setup.sh snapshot (single file, shared by all BBG legs) ---
+          # Legs fall back to retry-download in the action if this fails.
+          if retry_curl "https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh" "artifacts/bbg-setup.sh" \
+             && head -n 1 "artifacts/bbg-setup.sh" | grep -q '^#!'; then
+            echo "✅ BBG setup snapshot: bbg-setup.sh ($(du -h "artifacts/bbg-setup.sh" | cut -f1))"
+          else
+            echo "::warning::BBG setup.sh prefetch failed; build legs will download with retries"
+            rm -f "artifacts/bbg-setup.sh"
+          fi
           echo "::endgroup::"
       - name: Upload kernel_patches snapshot
         uses: actions/upload-artifact@v7
@@ -792,6 +801,15 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: artifacts/ksu-setup-*.sh
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload BBG setup.sh snapshot
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/bbg-setup.sh
           archive: false
           compression-level: 0
           retention-days: 7
@@ -894,6 +912,14 @@ jobs:
         with:
           name: ksu-setup-${{ matrix.ksu_hash }}.sh
           path: ksu-setup
+
+      - name: Get BBG setup.sh snapshot (downloaded once)
+        if: ${{ matrix.bbg }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: bbg-setup.sh
+          path: bbg-setup
 
       - name: Get previous release ABI symvers (downloaded once)
         uses: actions/download-artifact@v8
@@ -1029,6 +1055,7 @@ jobs:
           susfs_commit_hash_or_branch: ${{ matrix.susfs_resolved_hash }}
           kernel_patches_commit_hash_or_branch: ${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}
           ksu_setup_script_path: ${{ steps.prepare_config.outputs.ksu_setup_path }}
+          bbg_setup_script_path: ${{ github.workspace }}/bbg-setup/bbg-setup.sh
           abi_prev_symvers_dir: ${{ github.workspace }}/abi-prev/prev
           optimize_level: ${{ inputs.optimize_level }}
           mlgo: ${{ inputs.mlgo }}

@@ -33,6 +33,11 @@ inputs:
     required: false
     type: string
     default: ""
+  bbg_setup_script_path:
+    description: 'Prefetched BBG setup.sh path (optional; empty = download in-leg with retries)'
+    required: false
+    type: string
+    default: ""
   abi_prev_symvers_dir:
     description: 'Directory with previous release abi-<model>_<os>/Module.symvers files (empty = skip previous-release ABI comparison)'
     required: false
@@ -1393,8 +1398,31 @@ runs:
         echo "::group::Add BBG LSM"
         cd "$KERNEL_PLATFORM_FOLDER"
         echo "Adding BBG..."
-        if ! wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash -s main; then
-          echo "::warning::BBG setup script failed, continuing anyway"
+        bbg_setup_prefetched="${{ inputs.bbg_setup_script_path }}"
+        if [ -n "$bbg_setup_prefetched" ] && [ -f "$bbg_setup_prefetched" ]; then
+          bbg_setup_file="$bbg_setup_prefetched"
+          echo "✅ Using prefetched BBG setup.sh ($bbg_setup_file)"
+        else
+          bbg_setup_url="https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh"
+          bbg_setup_file="$(mktemp)"
+          bbg_setup_ok=0
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL --proto '=https' --connect-timeout 30 --max-time 120 "$bbg_setup_url" -o "$bbg_setup_file" \
+               && [ -s "$bbg_setup_file" ] && head -n 1 "$bbg_setup_file" | grep -q '^#!'; then
+              bbg_setup_ok=1
+              break
+            fi
+            echo "::warning::BBG setup.sh download failed (attempt $attempt/5); backing off..."
+            sleep $(( attempt * 5 + RANDOM % 6 ))
+          done
+          if [ "$bbg_setup_ok" != 1 ]; then
+            echo "::error::Failed to download BBG setup.sh after 5 attempts"
+            exit 1
+          fi
+        fi
+        bash "$bbg_setup_file" main
+        if [ "$bbg_setup_file" != "$bbg_setup_prefetched" ]; then
+          rm -f "$bbg_setup_file"
         fi
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e BBG
         sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' common/security/Kconfig
