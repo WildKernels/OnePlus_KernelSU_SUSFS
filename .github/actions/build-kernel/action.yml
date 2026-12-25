@@ -1941,7 +1941,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        echo "Apply Fake config.gz patch"
+        echo "::group::Applying Fake config.gz patch"
         cd "$COMMON_KERNEL_FOLDER"
         patch -p1 < "$KERNEL_PATCHES_FOLDER/common/fake_config.patch"
         
@@ -1957,6 +1957,8 @@ runs:
         
         CONFIG_STRING="${OPTIONS[*]}"
         echo "CONFIG_FAKE_DISABLE=${CONFIG_STRING}" >> $GITHUB_ENV
+        echo "::endgroup::"
+        echo "✅ Applied Fake config.gz patch"
     
     - name: Disable Vendor / Kernel Modules
       shell: bash
@@ -1964,7 +1966,7 @@ runs:
         set -euo pipefail
         echo "Disabling Vendor / Kernel Modules"
         cd "$COMMON_KERNEL_FOLDER"
-
+        
         # Define modules that MUST NEVER be blacklisted
         RISKY_MODULES=("coresight" "rust_binder" "msm_kgsl" "camera" "oplusboot" "rmnet_wlan" "rmnet_core" "msm_drm" "cnss2" "oplus_chg_v2" "reboot_mode" "rfkill" "bootloader_log")
         
@@ -2009,11 +2011,11 @@ runs:
         else
           RESULT_LIST='""'
         fi
-
-        echo "Disabling following kernel modules: ${RESULT_LIST}"
         
+        echo "Disabling following kernel modules: ${RESULT_LIST}"
+        echo "::group::Applying Disable Vendor / Kernel Modules Patch"
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" --set-str DEBLOAT_VENDOR_MODULES "${RAW_JOINED:-}"
-
+        
         KERNEL_VERSION="${{ env.KERNEL_VER }}"
         MIN_VERSION="5.16"
         if [ "$(printf '%s\n' "$KERNEL_VERSION" "$MIN_VERSION" | sort -V | head -n1)" = "$KERNEL_VERSION" ]; then
@@ -2021,6 +2023,8 @@ runs:
         else
           patch -p1 < "$KERNEL_PATCHES_FOLDER/common/vendor_modules/0001-Support-conditional-vendor-modules-blacklisting-6.1-and-above.patch"
         fi
+        echo "::endgroup::"
+        echo "✅ Disabled Vendor / Kernel Modules"
         
     - name: Build Kernel
       id: build_kernel_step
@@ -2058,7 +2062,7 @@ runs:
             | clang --target=aarch64-linux-gnu -O2 "$@" -x c - -c -o /dev/null 2>/dev/null; then
             KCFLAGS="${KCFLAGS:+$KCFLAGS }$*"
           else
-            echo "::warning::clang rejected flag(s), skipping: $*"
+            echo "clang rejected flag(s), skipping: $*"
           fi
         }
 
