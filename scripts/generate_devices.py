@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Generate device configs (configs/*.json) from devices.yml.
+
+devices.yml is the single source of truth for configs only.
+Manifests (manifests/*.xml) are NOT generated - keep editing them directly.
+
+Modes:
+  python3 scripts/generate_devices.py            # devices.yml -> configs/*.json
+  python3 scripts/generate_devices.py --check    # verify configs/ matches devices.yml
+  python3 scripts/generate_devices.py --import   # rebuild devices.yml from configs/ (use --force to overwrite)
+
+Requires PyYAML (pip install pyyaml). Build workflows do not run this script;
+generated JSON files are committed and consumed by CI exactly as before.
+"""
+
+import argparse
+import collections
+import json
+import sys
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    sys.exit("PyYAML is required: pip install pyyaml")
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# Field schema: ONE entry per config JSON key, in emission order.
+# To add a new feature flag: add ONE line here (position = JSON key order,
+# type "bool" for boolean flags) + its default value in devices.yml. Done.
+#   identity=True  -> per-device field, not layered from defaults
+#   type="bool"    -> coerced to a real boolean in generated JSON
+#   type="blacklist" -> special: resolved from blacklist_profiles (see render_config)
+SCHEMA = {
+    "model": {"identity": True},
+    "soc": {"identity": True},
+    "branch": {"identity": True},
+    "manifest": {"identity": True},
+    "android_version": {"identity": True},
+    "kernel_version": {"identity": True},
+    "os_version": {"identity": True},
+    "lto": {},
+    "zyc_compiler": {},
+    "c_compiler": {},
+    "rust_compiler": {},
+    "bindgen": {},
+    "rust_build": {"type": "bool"},
+    "disk_cleanup": {"type": "bool"},
+    "hmbird": {"type": "bool"},
+    "susfs": {"type": "bool"},
+    "opt": {"type": "bool"},
+    "ds": {"type": "bool"},
+    "bbg": {"type": "bool"},
+    "bbr": {"type": "bool"},
+    "bbr3": {"type": "bool"},
+    "ttl": {"type": "bool"},
+    "ip_set": {"type": "bool"},
+    "unicode": {"type": "bool"},
+    "ntsync": {"type": "bool"},
+    "sdp900ma": {"type": "bool"},
+    "usbadb_gate": {"type": "bool"},
+    "blacklist_modules": {"type": "blacklist"},
+    "uname": {},
+}
+CONFIG_ORDER = list(SCHEMA)
+IDENTITY_FIELDS = [n for n, sp in SCHEMA.items() if sp.get("identity")]
+CONFIGURED_FIELDS = [n for n, sp in SCHEMA.items()
+                     if not sp.get("identity") and sp.get("type") != "blacklist"]
+BOOL_FIELDS = {n for n, sp in SCHEMA.items() if sp.get("type") == "bool"}
+
+HEADER = """\
+# devices.yml - SINGLE SOURCE OF TRUTH for device configs (configs/*.json).
+#
+# Workflow: edit this file, then run:  python3 scripts/generate_devices.py
+# Generated outputs (committed; CI reads these exactly as before):
+#   configs/{a14,a15,a16}/*.json
+#
+# Manifests are NOT generated. Edit manifests/*.xml directly as before;
+# each device entry's `manifest:` field is just the filename to reference.
+#
+# Layering for config fields (later layers win):
+#   defaults -> kmi_defaults[<android>-<kernel>] -> branch_defaults[<branch>]
+#     -> device blacklist_profile -> device overrides
+#
+# Emergency hand-edit of a generated JSON still builds fine (CI reads JSON),
+# but the next generation overwrites it. After such an edit, resync this file
+# with:  python3 scripts/generate_devices.py --import --force
+#
+# Remote builds (OnePlus-Remote-Action-Build): configs are mirrored to its
+# `devices` branch whenever this file changes generated output.
+"""
+
+
+def majority(values):
+    """Most common value; ties broken by smallest JSON rendering (deterministic)."""
+    counts = collections.Counter(json.dumps(v, sort_keys=True) for v in values)
+    best_key = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+    for v in values:
+        if json.dumps(v, sort_keys=True) == best_key:
+            return v
+    return None
+
+
+def s(value):
+    return value if isinstance(value, str) else str(value)
+
+
+def as_bool(value):
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes")
+
+
+def kmi_key(android_version, kernel_version):
+    return f"{s(android_version)}-{s(kernel_version)}"
+
+
+def load_configs(root):
+    return [(p, json.loads(p.read_text())) for p in sorted(root.glob("configs/*/*.json"))]
+
+
+def blacklist_profile_name(count, max_count, socs):
+    if count == max_count:
+        return "common"
+    if len(socs) == 1:
+        return next(iter(socs))
+    if all(x.startswith("dimensity") for x in socs):
+        return "dimensity" + "-".join(x[len("dimensity"):] for x in sorted(socs))
+    return "-".join(sorted(socs))
+
+
+def build_devices_data(root):
+    configs = load_configs(root)
+    if not configs:
+        sys.exit("no configs found under configs/")
+    for path, cfg in configs:
+        extra, missing = set(cfg) - set(CONFIG_ORDER), set(CONFIG_ORDER) - set(cfg)
+        if extra or missing:
+            sys.exit(f"{path}: fields do not match SCHEMA (extra={sorted(extra)}, missing={sorted(missing)}); "
+                     "add/remove the field in SCHEMA in this script first")
+
+    # Blacklist module lists shared by many devices become named profiles.
+    bl_counts = collections.Counter(c["blacklist_modules"] for _, c in configs)
+    max_bl = max(bl_counts.values())
+    bl_profiles = {}
+    blacklist_profiles = {}
+    for string, count in bl_counts.most_common():
+        if count < 2:
+            continue
+        socs = {c["soc"] for _, c in configs if c["blacklist_modules"] == string}
+        name = blacklist_profile_name(count, max_bl, socs)
+        bl_profiles[string] = name
+        blacklist_profiles[name] = string
+
+    # Layer 1: global defaults (uniform, or >=75% majority across all devices).
+    defaults = {}
+    for field in CONFIGURED_FIELDS:
+        values = [c[field] for _, c in configs]
+        maj = majority(values)
+        if values.count(maj) / len(values) >= 0.75:
+            defaults[field] = maj
+    defaults["blacklist_profile"] = "common"
+
+    # Layer 2: per-KMI defaults (majority within each android-kernel group).
+    kmi_groups = collections.defaultdict(list)
+    for _, c in configs:
+        kmi_groups[kmi_key(c["android_version"], c["kernel_version"])].append(c)
+    kmi_defaults = {}
+    for key in sorted(kmi_groups):
+        layer = {}
+        for field in CONFIGURED_FIELDS:
+            maj = majority([c[field] for c in kmi_groups[key]])
+            if field not in defaults or defaults[field] != maj:
+                layer[field] = maj
+        if layer:
+            kmi_defaults[key] = layer
+
+    def inherited(cfg, branch_layer=None):
+        merged = dict(defaults)
+        merged.update(kmi_defaults.get(kmi_key(cfg["android_version"], cfg["kernel_version"]), {}))
+        if branch_layer:
+            merged.update(branch_layer)
+        return merged
+
+    # Layer 3: per-branch defaults (branch groups of >=2, majority within branch).
+    branch_groups = collections.defaultdict(list)
+    for _, c in configs:
+        branch_groups[c["branch"]].append(c)
+    branch_defaults = {}
+    for branch in sorted(branch_groups):
+        group = branch_groups[branch]
+        if len(group) < 2:
+            continue
+        layer = {}
+        for field in CONFIGURED_FIELDS:
+            maj = majority([c[field] for c in group])
+            inh_maj = majority([inherited(c).get(field) for c in group])
+            if maj != inh_maj:
+                layer[field] = maj
+        bl_values = {c["blacklist_modules"] for c in group}
+        if len(bl_values) == 1:
+            pname = bl_profiles.get(next(iter(bl_values)))
+            if pname and pname != "common":
+                layer["blacklist_profile"] = pname
+        if layer:
+            branch_defaults[branch] = layer
+
+    # Device entries: identity fields + device-level blacklist profile + overrides.
+    devices = []
+    for _, cfg in sorted(configs, key=lambda pc: (pc[1]["os_version"], pc[1]["model"])):
+        entry = {f: cfg[f] for f in IDENTITY_FIELDS}
+        layer = branch_defaults.get(cfg["branch"], {})
+        bl_name = bl_profiles.get(cfg["blacklist_modules"])
+        if bl_name and "blacklist_profile" not in layer and bl_name != "common":
+            entry["blacklist_profile"] = bl_name
+        merged = inherited(cfg, branch_layer=layer)
+        overrides = {}
+        for field in CONFIGURED_FIELDS:
+            if cfg[field] != merged.get(field):
+                overrides[field] = cfg[field]
+        if not bl_name:
+            overrides["blacklist_modules"] = cfg["blacklist_modules"]
+        if overrides:
+            entry["overrides"] = overrides
+        devices.append(entry)
+
+    return {
+        "defaults": defaults,
+        "kmi_defaults": kmi_defaults,
+        "branch_defaults": branch_defaults,
+        "blacklist_profiles": blacklist_profiles,
+        "devices": devices,
+    }
+
+
+def dump_devices_yml(root, data):
+    text = yaml.dump(data, sort_keys=False, width=10 ** 6,
+                     allow_unicode=False, default_flow_style=False)
+    (root / "devices.yml").write_bytes((HEADER + "\n" + text).encode("utf-8"))  # bytes: LF guaranteed on every OS
+
+
+def render_config(entry, data):
+    merged = dict(data.get("defaults") or {})
+    merged.update((data.get("kmi_defaults") or {}).get(
+        kmi_key(entry["android_version"], entry["kernel_version"]), {}))
+    merged.update((data.get("branch_defaults") or {}).get(s(entry["branch"]), {}))
+    if entry.get("blacklist_profile"):
+        merged["blacklist_profile"] = entry["blacklist_profile"]
+    merged.update(entry.get("overrides") or {})
+
+    profiles = data.get("blacklist_profiles") or {}
+    cfg = {}
+    for field in CONFIG_ORDER:
+        if field in IDENTITY_FIELDS:
+            cfg[field] = s(entry[field])
+        elif field == "blacklist_modules":
+            cfg[field] = merged.get("blacklist_modules") or profiles[merged.get("blacklist_profile", "common")]
+        elif field in BOOL_FIELDS:
+            cfg[field] = as_bool(merged[field])
+        else:
+            cfg[field] = s(merged[field])
+    return cfg
+
+
+def generate(root, data, check=False):
+    problems = []
+    for entry in data["devices"]:
+        cfg_text = json.dumps(render_config(entry, data), indent=2) + "\n"
+        cfg_path = root / "configs" / s(entry["os_version"]).lower() / f"{s(entry['model'])}.json"
+        if check:
+            if not cfg_path.exists() or cfg_path.read_text() != cfg_text:
+                problems.append(f"config differs: {cfg_path.relative_to(root)}")
+        else:
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg_path.write_bytes(cfg_text.encode("utf-8"))  # bytes: LF guaranteed on every OS
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate configs/*.json from devices.yml")
+    parser.add_argument("--root", type=Path, default=REPO_ROOT)
+    parser.add_argument("--import", action="store_true", dest="do_import",
+                        help="rebuild devices.yml from existing configs/")
+    parser.add_argument("--force", action="store_true", help="allow --import to overwrite devices.yml")
+    parser.add_argument("--check", action="store_true", help="verify configs/ matches devices.yml")
+    args = parser.parse_args()
+    root = args.root.resolve()
+
+    if args.do_import:
+        target = root / "devices.yml"
+        if target.exists() and not args.force:
+            sys.exit("devices.yml already exists; use --force to overwrite")
+        dump_devices_yml(root, build_devices_data(root))
+        print(f"wrote {target}")
+        return
+
+    devices_path = root / "devices.yml"
+    if not devices_path.exists():
+        sys.exit(f"{devices_path} not found; run with --import first")
+    data = yaml.safe_load(devices_path.read_text())
+    unknown = set()
+    layers = [data.get("defaults") or {}]
+    layers += list((data.get("kmi_defaults") or {}).values())
+    layers += list((data.get("branch_defaults") or {}).values())
+    layers += [e.get("overrides") or {} for e in data.get("devices", [])]
+    for layer in layers:
+        unknown |= set(layer) - set(CONFIG_ORDER) - {"blacklist_profile"}
+    if unknown:
+        sys.exit(f"devices.yml uses field(s) not in SCHEMA: {sorted(unknown)}; "
+                 "add them to SCHEMA in this script first")
+    for entry in data.get("devices", []):
+        available = set(data.get("defaults") or {})
+        available |= set((data.get("kmi_defaults") or {}).get(
+            kmi_key(entry["android_version"], entry["kernel_version"]), {}))
+        available |= set((data.get("branch_defaults") or {}).get(s(entry["branch"]), {}))
+        available |= set(entry.get("overrides") or {})
+        missing = [f for f in CONFIGURED_FIELDS if f not in available]
+        if missing:
+            sys.exit(f"device {entry.get('model')}: no value for field(s) {missing} in devices.yml; "
+                     "add to defaults/kmi_defaults/branch_defaults/overrides")
+    problems = generate(root, data, check=args.check)
+    if args.check:
+        if problems:
+            print(f"CHECK FAILED ({len(problems)}):")
+            for problem in problems[:20]:
+                print("  " + problem)
+            sys.exit(1)
+        print(f"check OK: {len(data['devices'])} configs match devices.yml")
+    else:
+        print(f"generated configs for {len(data['devices'])} devices")
+
+
+if __name__ == "__main__":
+    main()
