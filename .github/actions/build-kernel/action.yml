@@ -1454,6 +1454,21 @@ runs:
         set -euo pipefail
         echo "::group::Apply Other patches"
         cd "$COMMON_KERNEL_FOLDER"
+        # ZyC clang 19.0.0git hashes __counted_by__ (genksyms), while the GKI
+        # reference compiler does not: on affected sm8750 trees this changes
+        # icc_* CRCs (struct icc_path reqs[] __counted_by(num_nodes)).
+        # Disable the attribute there to restore reference CRCs.
+        if [ "${OP_BRANCH:-}" = "wild/sm8750" ] && [ -n "${OP_ZYC_COMPILER:-}" ]; then
+          case "${KERNEL_FULL_VER:-}" in
+            android15-6.6.30|android15-6.6.56|android15-6.6.57)
+              countedby_hdr="include/linux/compiler_attributes.h"
+              if grep -q '^#if __has_attribute(__counted_by__)$' "$countedby_hdr"; then
+                sed -i 's|^#if __has_attribute(__counted_by__)$|#if 0 /* Wild: disable for ZyC/GKI CRC parity */|' "$countedby_hdr"
+                echo "✅ Disabled __counted_by__ (${KERNEL_FULL_VER}) for GKI CRC parity"
+              fi
+              ;;
+          esac
+        fi
         KERNEL_VERSION="${{ env.KERNEL_VER }}"
         MIN_VERSION="5.16"
         if [ "$(printf '%s\n' "$KERNEL_VERSION" "$MIN_VERSION" | sort -V | head -n1)" = "$KERNEL_VERSION" ]; then
