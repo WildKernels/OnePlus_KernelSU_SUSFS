@@ -23,6 +23,16 @@ inputs:
     required: false
     type: string
     default: ""
+  kernel_patches_commit_hash_or_branch:
+    description: 'kernel_patches branch/commit expected from the prefetched snapshot (empty = no snapshot check; clone main as before)'
+    required: false
+    type: string
+    default: ""
+  ksu_setup_script_path:
+    description: 'Path to a prefetched KernelSU setup.sh (empty = download with retries as before)'
+    required: false
+    type: string
+    default: ""
   build_timestamp:
     description: 'Custom kernel build timestamp shown in uname -a (e.g. "Tue Feb 10 10:01:02 UTC 2026"). Leave empty to use the current build time.'
     required: false
@@ -824,7 +834,11 @@ runs:
           
           local download_url=""
           if [[ "$url" == *"github.com"* ]]; then
-              download_url="${url%.git}/archive/refs/heads/${branch}.tar.gz"
+              if [[ "$branch" =~ ^[0-9a-f]{40}$ ]]; then
+                download_url="${url%.git}/archive/${branch}.tar.gz"
+              else
+                download_url="${url%.git}/archive/refs/heads/${branch}.tar.gz"
+              fi
           elif [[ "$url" == *"gitlab.com"* ]]; then
               local project_path=$(echo "$url" | sed -E 's#^https?://gitlab\.com/##; s#\.git$##; s#/#%2F#g')
               download_url="https://gitlab.com/api/v4/projects/${project_path}/repository/archive.tar.gz?sha=${branch}"
@@ -893,16 +907,63 @@ runs:
           return 1
         }
         
-        retry_clone "https://github.com/WildKernels/kernel_patches.git" "main" "1"
-        
-        if [ "${{ env.OP_SUSFS }}" = true ]; then
-          echo "Using SUSFS branch/commit: $SUSFS_BRANCH"
-          if ! retry_fetch_archive "https://gitlab.com/simonpunk/susfs4ksu.git" "$SUSFS_BRANCH"; then
-            echo "::error::Failed to fetch SUSFS archive after multiple attempts"
+        # --- kernel_patches: prefetched snapshot if present, else fetch ---
+        # Wild's workflow prefetches an exact-SHA snapshot via
+        # prepare_upstream_sources and passes kernel_patches_commit_hash_or_branch.
+        # Direct action callers (incl. the remote repo) pass nothing and keep
+        # the previous behavior: clone main / auto-detect SUSFS branch.
+        KERNEL_PATCHES_INPUT="${{ inputs.kernel_patches_commit_hash_or_branch }}"
+        kernel_patches_prefetched=false
+        if [ -f "$KERNEL_PATCHES_FOLDER/.wild-upstream-sha" ]; then
+          prefetched_kernel_patches_sha=$(cat "$KERNEL_PATCHES_FOLDER/.wild-upstream-sha")
+          if [ -n "$KERNEL_PATCHES_INPUT" ] && [ "$prefetched_kernel_patches_sha" != "$KERNEL_PATCHES_INPUT" ]; then
+            echo "::error::Prefetched kernel_patches SHA $prefetched_kernel_patches_sha does not match expected $KERNEL_PATCHES_INPUT"
             exit 1
+          fi
+          kernel_patches_prefetched=true
+          echo "✅ Using prefetched kernel_patches snapshot ($prefetched_kernel_patches_sha)"
+        fi
+        
+        if [ "$kernel_patches_prefetched" = true ]; then
+          echo "Skipping kernel_patches fetch (prefetched snapshot present)"
+        elif [[ "$KERNEL_PATCHES_INPUT" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "Fetching kernel_patches archive at $KERNEL_PATCHES_INPUT"
+          if ! retry_fetch_archive "https://github.com/WildKernels/kernel_patches.git" "$KERNEL_PATCHES_INPUT"; then
+            echo "::error::Failed to fetch kernel_patches archive at $KERNEL_PATCHES_INPUT"
+            exit 1
+          fi
+          printf '%s\n' "$KERNEL_PATCHES_INPUT" > "$KERNEL_PATCHES_FOLDER/.wild-upstream-sha"
+        elif [ -n "$KERNEL_PATCHES_INPUT" ]; then
+          retry_clone "https://github.com/WildKernels/kernel_patches.git" "$KERNEL_PATCHES_INPUT" "1"
+        else
+          retry_clone "https://github.com/WildKernels/kernel_patches.git" "main" "1"
+        fi
+        
+        # --- SUSFS: prefetched snapshot if present, else fetch ---
+        if [ "${{ env.OP_SUSFS }}" = true ]; then
+          susfs_prefetched=false
+          if [ -f "$SUSFS_FOLDER/.wild-upstream-sha" ]; then
+            prefetched_susfs_sha=$(cat "$SUSFS_FOLDER/.wild-upstream-sha")
+            if [[ "$SUSFS_BRANCH" =~ ^[0-9a-f]{40}$ ]] && [ "$prefetched_susfs_sha" != "$SUSFS_BRANCH" ]; then
+              echo "::error::Prefetched SUSFS SHA $prefetched_susfs_sha does not match expected $SUSFS_BRANCH"
+              exit 1
+            fi
+            susfs_prefetched=true
+            SUSFS_BRANCH="$prefetched_susfs_sha"
+            echo "✅ Using prefetched SUSFS snapshot ($SUSFS_BRANCH)"
+          fi
+          if [ "$susfs_prefetched" = true ]; then
+            echo "Skipping SUSFS fetch (prefetched snapshot present): $SUSFS_BRANCH"
+          else
+            echo "Using SUSFS branch/commit: $SUSFS_BRANCH"
+            if ! retry_fetch_archive "https://gitlab.com/simonpunk/susfs4ksu.git" "$SUSFS_BRANCH"; then
+              echo "::error::Failed to fetch SUSFS archive after multiple attempts"
+              exit 1
+            fi
           fi
           echo "SUSFS_COMMIT_SHA=$SUSFS_BRANCH" >> $GITHUB_ENV
         fi
+
         echo "✅ Dependencies cloned"
         echo "::endgroup::"
 
@@ -925,10 +986,37 @@ runs:
         cd "$KERNEL_PLATFORM_FOLDER"
         echo "Adding KernelSU Next..."
         KSU_INPUT="${{ inputs.ksu_branch_or_hash }}"
-        if [ -z "$KSU_INPUT" ]; then
-          curl --fail --location --proto '=https' -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -
+        # Prefetched setup.sh (from prepare_upstream_sources) wins; otherwise
+        # download with retries (GitHub raw intermittently 503s under load).
+        KSU_SETUP_PREFETCHED="${{ inputs.ksu_setup_script_path }}"
+        if [ -n "$KSU_SETUP_PREFETCHED" ] && [ -f "$KSU_SETUP_PREFETCHED" ]; then
+          setup_file="$KSU_SETUP_PREFETCHED"
+          echo "✅ Using prefetched KernelSU-Next setup.sh ($setup_file)"
         else
-          curl --fail --location --proto '=https' -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s "$KSU_INPUT"
+          setup_url="https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
+          setup_file="$(mktemp)"
+          setup_ok=0
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL --proto '=https' --connect-timeout 30 --max-time 120 "$setup_url" -o "$setup_file" \
+               && [ -s "$setup_file" ] && head -n 1 "$setup_file" | grep -q '^#!/bin/sh'; then
+              setup_ok=1
+              break
+            fi
+            echo "::warning::KernelSU-Next setup.sh download failed (attempt $attempt/5); backing off..."
+            sleep $(( attempt * 5 + RANDOM % 6 ))
+          done
+          if [ "$setup_ok" != 1 ]; then
+            echo "::error::Failed to download KernelSU-Next setup.sh after 5 attempts"
+            exit 1
+          fi
+        fi
+        if [ -z "$KSU_INPUT" ]; then
+          bash "$setup_file"
+        else
+          bash "$setup_file" "$KSU_INPUT"
+        fi
+        if [ "$setup_file" != "$KSU_SETUP_PREFETCHED" ]; then
+          rm -f "$setup_file"
         fi
         git submodule update --init --recursive
         cd KernelSU-Next/kernel
@@ -987,10 +1075,37 @@ runs:
         cd "$KERNEL_PLATFORM_FOLDER"
         echo "Adding KernelSU..."
         KSU_INPUT="${{ inputs.ksu_branch_or_hash }}"
-        if [ -z "$KSU_INPUT" ]; then
-          curl --fail --location --proto '=https' -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -
+        # Prefetched setup.sh (from prepare_upstream_sources) wins; otherwise
+        # download with retries (GitHub raw intermittently 503s under load).
+        KSU_SETUP_PREFETCHED="${{ inputs.ksu_setup_script_path }}"
+        if [ -n "$KSU_SETUP_PREFETCHED" ] && [ -f "$KSU_SETUP_PREFETCHED" ]; then
+          setup_file="$KSU_SETUP_PREFETCHED"
+          echo "✅ Using prefetched KernelSU setup.sh ($setup_file)"
         else
-          curl --fail --location --proto '=https' -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$KSU_INPUT"
+          setup_url="https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh"
+          setup_file="$(mktemp)"
+          setup_ok=0
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL --proto '=https' --connect-timeout 30 --max-time 120 "$setup_url" -o "$setup_file" \
+               && [ -s "$setup_file" ] && head -n 1 "$setup_file" | grep -q '^#!/bin/sh'; then
+              setup_ok=1
+              break
+            fi
+            echo "::warning::KernelSU setup.sh download failed (attempt $attempt/5); backing off..."
+            sleep $(( attempt * 5 + RANDOM % 6 ))
+          done
+          if [ "$setup_ok" != 1 ]; then
+            echo "::error::Failed to download KernelSU setup.sh after 5 attempts"
+            exit 1
+          fi
+        fi
+        if [ -z "$KSU_INPUT" ]; then
+          bash "$setup_file"
+        else
+          bash "$setup_file" "$KSU_INPUT"
+        fi
+        if [ "$setup_file" != "$KSU_SETUP_PREFETCHED" ]; then
+          rm -f "$setup_file"
         fi
         git submodule update --init --recursive
         cd KernelSU/kernel
