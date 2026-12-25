@@ -183,6 +183,13 @@ def run_check(args):
                 report.append(f"GKI: skipped (reference unusable: {e})")
                 gki_note = "GKI comparison skipped (reference unusable)"
                 ref = {}
+            # Filter lists (generic + oplus) scope the *missing* check only:
+            # symbols declared by other vendors may legitimately be absent.
+            # CRC-changed is checked against the FULL reference: any symbol
+            # present in both with a different CRC is a real deviation from
+            # the vendor ABI build (e.g. a stock module would be refused).
+            full_ref = ref
+            filt_ref = ref
             if args.gki_filter_list:
                 wanted = set()
                 for lp in args.gki_filter_list:
@@ -190,13 +197,13 @@ def run_check(args):
                         wanted |= parse_symbol_list(lp)
                 if wanted:
                     before = len(ref)
-                    ref = {s: c for s, c in ref.items() if s in wanted}
-                    report.append(f"GKI filter lists restricted reference {before} -> {len(ref)} symbols")
+                    filt_ref = {s: c for s, c in ref.items() if s in wanted}
+                    report.append(f"GKI filter lists restricted missing-check reference {before} -> {len(filt_ref)} symbols (crc-changed checked vs full reference)")
             allowed = set()
             if args.gki_allowed_breaks and Path(args.gki_allowed_breaks).is_file():
                 allowed = parse_allowed_breaks(args.gki_allowed_breaks)
-            changed = sorted(s for s in ref if s in candidate and candidate[s] != ref[s])
-            missing = sorted(s for s in ref if s not in candidate)
+            changed = sorted(s for s in full_ref if s in candidate and candidate[s] != full_ref[s])
+            missing = sorted(s for s in filt_ref if s not in candidate)
             sup_changed = [s for s in changed if s in allowed]
             sup_missing = [s for s in missing if s in allowed]
             warn_changed = [s for s in changed if s not in allowed]
@@ -208,7 +215,7 @@ def run_check(args):
                 sup_missing = sorted(set(sup_missing) | set(warn_missing))
                 warn_missing = []
             report.append(
-                f"GKI ref: {Path(args.gki_raw).name}, symbols: {len(ref)}, scope={args.candidate_scope}, "
+                f"GKI ref: {Path(args.gki_raw).name}, symbols: {len(full_ref)} (missing-check filtered: {len(filt_ref)}), scope={args.candidate_scope}, "
                 f"missing: {len(missing)} (not warned: {len(sup_missing)}), "
                 f"crc-changed: {len(changed)} (allowed-breaks: {len(sup_changed)})"
             )
