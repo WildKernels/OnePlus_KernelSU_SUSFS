@@ -1,0 +1,66 @@
+name: PR validation
+
+# PR checks, each gated to the paths it cares about via the `changes` job.
+# devices.yml is the source of truth for configs/*.json — the devices-check
+# job fails when committed JSONs drift from what devices.yml generates.
+# (Path-gated jobs report as "skipped" on unrelated PRs, which branch
+# protection treats as passing — unlike a paths-filtered trigger.)
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      devices: ${{ steps.diff.outputs.devices }}
+    steps:
+      - name: Checkout (full history for diff)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed files
+        id: diff
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "devices=true" >> "$GITHUB_OUTPUT"
+            echo "Manual dispatch: running all checks."
+            exit 0
+          fi
+          files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")
+          echo "Changed files:"
+          echo "$files"
+          if echo "$files" | grep -Eq '^(devices\.yml|configs/|scripts/generate_devices\.py)'; then
+            echo "devices=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "devices=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  devices-check:
+    name: devices.yml matches configs
+    needs: changes
+    if: needs.changes.outputs.devices == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: Verify configs match devices.yml
+        run: python3 scripts/generate_devices.py --check
