@@ -2346,6 +2346,19 @@ runs:
           if [ -f "$GKI_REF.allowed_breaks" ]; then
             ARGS+=(--gki-allowed-breaks "$GKI_REF.allowed_breaks")
           fi
+          # Vendor-generated android/abi_gki_aarch64.* describes this exact
+          # vendor build -> CRC-changed vs full ref. Generic
+          # gki/aarch64/abi.stg is the AOSP GKI ABI: QCOM common trees
+          # preserve those CRCs (full-ref check is clean there), but MTK
+          # BSP trees do not follow generic CRCs even in stock builds
+          # (OP-ACE-6-ULTRA/mt6993: 6316 changed vs full ref, 358 within
+          # base+oplus incl. module_layout) -> skip GKI CRC-changed for
+          # MTK generic refs; previous-release comparison remains.
+          GKI_CHANGED_SCOPE="full"
+          if [[ "$GKI_REF" != */android/abi_gki_aarch64.* && "$OP_BRANCH" == wild/mt* ]]; then
+            GKI_CHANGED_SCOPE="none"
+          fi
+          ARGS+=(--gki-changed-scope "$GKI_CHANGED_SCOPE")
           for rel in gki/aarch64/symbols/base gki/aarch64/symbols/oplus android/abi_gki_aarch64 android/abi_gki_aarch64_oplus; do
             if [ -f "$COMMON_KERNEL_FOLDER/$rel" ]; then
               ARGS+=(--gki-filter-list "$COMMON_KERNEL_FOLDER/$rel")

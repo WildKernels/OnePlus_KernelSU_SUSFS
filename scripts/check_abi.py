@@ -183,11 +183,15 @@ def run_check(args):
                 report.append(f"GKI: skipped (reference unusable: {e})")
                 gki_note = "GKI comparison skipped (reference unusable)"
                 ref = {}
-            # Filter lists (generic + oplus) scope the *missing* check only:
-            # symbols declared by other vendors may legitimately be absent.
-            # CRC-changed is checked against the FULL reference: any symbol
-            # present in both with a different CRC is a real deviation from
-            # the vendor ABI build (e.g. a stock module would be refused).
+            # Filter lists (base/generic + oplus) scope checks
+            # against the generic AOSP reference (gki/aarch64/abi.stg): those
+            # CRCs describe the AOSP GKI config build, so a vendor-config
+            # build legitimately differs on most symbols outside the lists
+            # (thousands of false "changed"). Against a vendor-generated
+            # reference (android/abi_gki_aarch64.*) the CRCs describe the
+            # vendor build itself, so CRC-changed is checked against the
+            # FULL reference there (issue #323: stock modules import those
+            # CRCs even for symbols missing from the vendor lists).
             full_ref = ref
             filt_ref = ref
             if args.gki_filter_list:
@@ -198,11 +202,19 @@ def run_check(args):
                 if wanted:
                     before = len(ref)
                     filt_ref = {s: c for s, c in ref.items() if s in wanted}
-                    report.append(f"GKI filter lists restricted missing-check reference {before} -> {len(filt_ref)} symbols (crc-changed checked vs full reference)")
+                    report.append(f"GKI filter lists restricted reference {before} -> {len(filt_ref)} symbols (crc-changed scope: {args.gki_changed_scope})")
             allowed = set()
             if args.gki_allowed_breaks and Path(args.gki_allowed_breaks).is_file():
                 allowed = parse_allowed_breaks(args.gki_allowed_breaks)
-            changed = sorted(s for s in full_ref if s in candidate and candidate[s] != full_ref[s])
+            if args.gki_changed_scope == "full":
+                changed_ref = full_ref
+            elif args.gki_changed_scope == "filtered":
+                changed_ref = filt_ref
+            else:  # "none": reference CRCs are not normative for this tree
+                changed_ref = {}
+                gki_note = "GKI crc-changed skipped (generic reference not normative for this tree)"
+                report.append(f"GKI crc-changed: skipped ({gki_note})")
+            changed = sorted(s for s in changed_ref if s in candidate and candidate[s] != changed_ref[s])
             missing = sorted(s for s in filt_ref if s not in candidate)
             sup_changed = [s for s in changed if s in allowed]
             sup_missing = [s for s in missing if s in allowed]
@@ -215,7 +227,7 @@ def run_check(args):
                 sup_missing = sorted(set(sup_missing) | set(warn_missing))
                 warn_missing = []
             report.append(
-                f"GKI ref: {Path(args.gki_raw).name}, symbols: {len(full_ref)} (missing-check filtered: {len(filt_ref)}), scope={args.candidate_scope}, "
+                f"GKI ref: {Path(args.gki_raw).name}, symbols: {len(full_ref)} (filtered: {len(filt_ref)}), scope={args.candidate_scope}, crc-changed-scope={args.gki_changed_scope}, "
                 f"missing: {len(missing)} (not warned: {len(sup_missing)}), "
                 f"crc-changed: {len(changed)} (allowed-breaks: {len(sup_changed)})"
             )
@@ -298,6 +310,8 @@ def main():
     p_check.add_argument("--gki-allowed-breaks")
     p_check.add_argument("--gki-filter-list", action="append", default=[],
                          help="symbol-list file(s); restrict GKI reference to listed symbols (repeatable)")
+    p_check.add_argument("--gki-changed-scope", choices=["full", "filtered", "none"], default="full",
+                         help="full = CRC-changed vs full reference (vendor-generated android/abi_gki_aarch64.*); filtered = CRC-changed vs filter-list union only; none = skip CRC-changed (generic gki/aarch64/abi.stg on trees whose stock CRCs do not follow the generic ABI, e.g. MTK BSP)")
     p_check.add_argument("--prev-symvers")
     p_check.add_argument("--save-candidate")
 
