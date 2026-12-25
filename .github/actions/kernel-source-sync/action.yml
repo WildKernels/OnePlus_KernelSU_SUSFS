@@ -23,11 +23,11 @@ runs:
       run: |
         # Download and Prepare Manifest
         if [[ "$OP_MANIFEST" == https://* ]]; then
-          curl --fail --show-error --location --proto '=https' "$OP_MANIFEST" -o manifest.xml
+          curl --fail --show-error --location --proto '=https' --connect-timeout 30 --max-time 120 "$OP_MANIFEST" -o manifest.xml
         elif [[ "$OP_BRANCH" == wild/* ]]; then
           cp "../manifests/$(echo "$OP_OS_VERSION" | tr '[:upper:]' '[:lower:]')/$OP_MANIFEST" manifest.xml
         else
-          curl --fail --show-error --location --proto '=https' "https://raw.githubusercontent.com/OnePlusOSS/kernel_manifest/refs/heads/$OP_BRANCH/$OP_MANIFEST" -o manifest.xml
+          curl --fail --show-error --location --proto '=https' --connect-timeout 30 --max-time 120 "https://raw.githubusercontent.com/OnePlusOSS/kernel_manifest/refs/heads/$OP_BRANCH/$OP_MANIFEST" -o manifest.xml
         fi
 
     - name: Download Manifest Archives
@@ -103,19 +103,19 @@ runs:
                         base_filename = f"{label}-{rev}.tar.gz"
                         BASE_URL = f"https://github.com/{TARGET_REPO}/releases/download/toolchain-cache"
                         
-                        check_single = f"curl -IsL {curl_headers} --retry 10 --connect-timeout 30 -o /dev/null -w '%{{http_code}}' {BASE_URL}/{base_filename}"
-                        if subprocess.check_output(check_single, shell=True).decode().strip() == "200":
+                        check_single = f"curl -IsL {curl_headers} --retry 10 --connect-timeout 30 --max-time 120 -o /dev/null -w '%{{http_code}}' {BASE_URL}/{base_filename}"
+                        if subprocess.check_output(check_single, shell=True, timeout=180).decode().strip() == "200":
                             if DEBUG: print(f"  [CACHE] Downloading single file: {base_filename}")
                             aria_cmd = f"aria2c -x16 -s16 -k1M -j16 --retry-wait=5 --max-tries=10 -d {shm_workspace} --file-allocation=none {aria_quiet_flags} {aria2_headers} -o {base_filename} {BASE_URL}/{base_filename}"
-                            subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG)
+                            subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG, timeout=2700)
                             found_in_cache = True
                         else:
                             if DEBUG: print(f"  [CACHE] Single file not found, checking parts for {base_filename}...")
                             parts_to_download = []
                             for suffix in [f"a{c}" for c in "abcdefghijklmnopqrstuvwxyz"]:
                                 part_name = f"{base_filename}.part{suffix}"
-                                check_part = f"curl -IsL {curl_headers} --retry 10 --connect-timeout 30 -o /dev/null -w '%{{http_code}}' {BASE_URL}/{part_name}"
-                                if subprocess.check_output(check_part, shell=True).decode().strip() == "200":
+                                check_part = f"curl -IsL {curl_headers} --retry 10 --connect-timeout 30 --max-time 120 -o /dev/null -w '%{{http_code}}' {BASE_URL}/{part_name}"
+                                if subprocess.check_output(check_part, shell=True, timeout=180).decode().strip() == "200":
                                     parts_to_download.append(f"{BASE_URL}/{part_name}")
                                 else:
                                     break
@@ -136,7 +136,7 @@ runs:
                                     f"--input-file={input_file_path}"
                                 )
                                 
-                                subprocess.run(aria_bulk_cmd, shell=True, check=True, capture_output=not DEBUG)
+                                subprocess.run(aria_bulk_cmd, shell=True, check=True, capture_output=not DEBUG, timeout=2700)
                                 os.remove(input_file_path)
                                 found_in_cache = True
                             
@@ -149,20 +149,20 @@ runs:
                         parts = sorted(glob.glob(os.path.join(shm_workspace, f"*.part*")))
                         source = f"cat {' '.join(parts)} | " if parts else f"cat {os.path.join(shm_workspace, base_filename)} | "
                         extract_cmd = f"{source} tar -I 'pigz -p {NPROC} -b 256' -x --record-size=1M --no-same-owner -C {path} {strip}"
-                        subprocess.run(extract_cmd, shell=True, check=True)
+                        subprocess.run(extract_cmd, shell=True, check=True, timeout=900)
                     else:
                         direct_file = f"dynamic_file.tar.gz"
                         archive_path = os.path.join(shm_workspace, direct_file)
-
+                        
                         req_headers = aria2_headers
                         if "git.codelinaro.org" in url:
                             req_headers += "--header='Referer: https://git.codelinaro.org/' "
-
+                        
                         aria_cmd = f"aria2c -x1 -s1 --allow-overwrite=true --retry-wait=3 --max-tries=10 -d {shm_workspace} -o {direct_file} {aria_quiet_flags} {req_headers} '{url}'"
                         if DEBUG: print(f"  [DIRECT] Fetching: {url}")
-                        subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG)
+                        subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG, timeout=2700)
                         extract_cmd = f"tar -I 'pigz -p {NPROC} -b 256' -x --record-size=1M -f {archive_path} -C {path} {strip}"
-                        subprocess.run(extract_cmd, shell=True, check=True)
+                        subprocess.run(extract_cmd, shell=True, check=True, timeout=900)
                     
                     duration = time.time() - start_time
                     print(f"Synced {name} successfully! ({duration:.2f}s)")

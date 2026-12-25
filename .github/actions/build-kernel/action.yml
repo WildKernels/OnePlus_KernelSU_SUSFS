@@ -511,7 +511,7 @@ runs:
           while [ $attempt -le $max_retries ]; do
             echo "Download attempt $attempt/$max_retries..."
             
-            if curl -L --fail --retry 3 --retry-delay 5 --connect-timeout 60 -o "$TEMP_TAR" "$OP_ZYC_COMPILER"; then
+            if curl -L --fail --retry 3 --retry-delay 5 --connect-timeout 60 --max-time 600 -o "$TEMP_TAR" "$OP_ZYC_COMPILER"; then
                 echo "Download successful."
                 download_success=true
                 break
@@ -679,11 +679,11 @@ runs:
         # Install bindgen via cargo (no full rustc needed)
         set -euo pipefail
         echo "::group::Install bindgen only (no rustc)"
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+        curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 300 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
         source $HOME/.cargo/env
         
         # Install bindgen CLI only (~50-100MB total)
-        cargo install bindgen-cli --version 0.69.5
+        timeout 30m cargo install bindgen-cli --version 0.69.5
         
         BINDGEN=$(which bindgen)
         BINDGEN_BIN=$(dirname $BINDGEN)
@@ -842,9 +842,9 @@ runs:
               esac
               echo " Attempt $attempt/$max_attempts: High-speed fetch for $repo_name ($branch)"
               
-              if aria2c -x"$conn" -s"$conn" -j16 -k1M --retry-wait=2 --max-tries=5 -d "/dev/shm" -o "$archive_name" --allow-overwrite=true "${aria2_args[@]}" $aria_log_flags "$download_url"; then
+              if timeout 15m aria2c -x"$conn" -s"$conn" -j16 -k1M --retry-wait=2 --max-tries=5 -d "/dev/shm" -o "$archive_name" --allow-overwrite=true "${aria2_args[@]}" $aria_log_flags "$download_url"; then
                   mkdir -p "$repo_name"
-                  if tar -I "pigz -p $nproc -b 256" -x --record-size=1M -f "$shm_path" -C "$repo_name" --strip-components=1 --no-same-owner; then
+                  if timeout 10m tar -I "pigz -p $nproc -b 256" -x --record-size=1M -f "$shm_path" -C "$repo_name" --strip-components=1 --no-same-owner; then
                       echo "✅ Success: $repo_name synced"
                       rm -f "$shm_path"
                       return 0
@@ -879,7 +879,7 @@ runs:
             echo "🔄 Attempt $attempt/$max_attempts: cloning $url ($branch)${depth:+ [depth=$depth]}"
             
             # Clone with dynamic args
-            git clone "${clone_args[@]}" "$url" "$dir" && {
+            timeout 15m git clone "${clone_args[@]}" "$url" "$dir" && {
               echo "✅ Success"
               return 0
             }

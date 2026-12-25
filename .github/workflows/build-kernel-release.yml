@@ -87,6 +87,7 @@ on:
 jobs:
   set-op-model:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
       device_count: ${{ steps.set-matrix.outputs.count }}
@@ -550,6 +551,7 @@ jobs:
   prepare_ccache:
     name: Prepare ccache binary (download once)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       # Download the custom ccache binary ONCE for the whole matrix and share it as
       # an artifact. Previously every parallel matrix job curl'd the same GitHub raw
@@ -592,6 +594,7 @@ jobs:
       needs.set-op-model.result == 'success' &&
       (needs.mirror_toolchain.result == 'success' || needs.mirror_toolchain.result == 'skipped')
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.set-op-model.outputs.matrix) }}
@@ -868,6 +871,7 @@ jobs:
   trigger-release:
     needs: [set-op-model, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     if: |
       !cancelled() &&
       inputs.make_release == true &&

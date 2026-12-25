@@ -12,6 +12,7 @@ on:
 jobs:
   prepare-release:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -43,6 +44,7 @@ jobs:
 
   generate-mirror-matrix:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     needs: prepare-release
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
@@ -159,6 +161,7 @@ jobs:
     name: build (${{ matrix.type_label }}, ${{ matrix.rev }})
     needs: [prepare-release, generate-mirror-matrix]
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.generate-mirror-matrix.outputs.matrix) }}
