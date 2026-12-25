@@ -98,6 +98,7 @@ jobs:
       susfs_hash_android15_6_6:  ${{ steps.set-matrix.outputs.susfs_hash_android15_6_6 }}
       susfs_hash_android16_6_12: ${{ steps.set-matrix.outputs.susfs_hash_android16_6_12 }}
       ksu_resolved_hash:    ${{ steps.set-matrix.outputs.ksu_resolved_hash }}
+      kernel_patches_resolved_hash: ${{ steps.set-matrix.outputs.kernel_patches_resolved_hash }}
       ksu_options_normalized: ${{ steps.set-matrix.outputs.ksu_options_normalized }}
       susfs_base_version: ${{ steps.set-matrix.outputs.susfs_base_version }}
     env:
@@ -272,6 +273,28 @@ jobs:
           
           # Inject ksu_resolved_hash into each device in the matrix
           merged_matrix=$(echo "$merged_matrix" | jq  --arg resolved_sha "$resolved_sha" 'map(.ksu_resolved_hash = $resolved_sha)')
+          
+          # kernel_patches hash fetch (resolved once; the snapshot itself is
+          # prepared by prepare_upstream_sources so every leg uses identical bytes)
+          KERNEL_PATCHES_REPO_URL="https://github.com/WildKernels/kernel_patches.git"
+          kernel_patches_resolved_hash=""
+          for attempt in 1 2 3; do
+            if resolved_line=$(timeout 60 git ls-remote "$KERNEL_PATCHES_REPO_URL" refs/heads/main 2>/dev/null); then
+              kernel_patches_resolved_hash=$(awk 'NR==1 {print $1}' <<<"$resolved_line")
+              if [[ "$kernel_patches_resolved_hash" =~ ^[0-9a-f]{40}$ ]]; then
+                break
+              fi
+            fi
+            kernel_patches_resolved_hash=""
+            echo "::warning::kernel_patches ls-remote failed (attempt $attempt/3); retrying..."
+            sleep $(( attempt * 5 ))
+          done
+          if [ -z "$kernel_patches_resolved_hash" ]; then
+            echo "::error::Could not resolve WildKernels/kernel_patches main"
+            exit 1
+          fi
+          echo "  ✅ Resolved: WildKernels/kernel_patches/main → $kernel_patches_resolved_hash"
+          echo "kernel_patches_resolved_hash=$kernel_patches_resolved_hash" >> "$GITHUB_OUTPUT"
           
           # SUSFS hash fetch
           SUSFS_REPO="https://gitlab.com/simonpunk/susfs4ksu.git"
@@ -483,6 +506,7 @@ jobs:
           
             echo "- KSU Config: $ksu_display"
             echo "- Build Timestamp: $build_ts_display"
+            echo "- kernel_patches: \`${{ steps.set-matrix.outputs.kernel_patches_resolved_hash }}\` (snapshot prefetched once for all legs)"
           
             cat << 'EOF'
           - Optimization: ${{ inputs.optimize_level }}
@@ -586,12 +610,200 @@ jobs:
           retention-days: 1
           if-no-files-found: warn
 
+  prepare_upstream_sources:
+    name: Prepare upstream patch sources (download once)
+    needs: set-op-model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # Download kernel_patches and each active SUSFS branch ONCE for the whole
+      # matrix and share them as artifacts (same pattern as prepare_ccache).
+      # Previously every parallel leg cloned kernel_patches@main itself (legs
+      # starting hours apart could pick up different commits) and downloaded
+      # its SUSFS archive from GitLab itself. These snapshots pin the exact
+      # bytes for the entire run using the hashes resolved in set-op-model.
+      - name: Download upstream patch sources once
+        shell: bash
+        env:
+          KERNEL_PATCHES_SHA: ${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}
+          ACTIVE_GKI_KEYS: ${{ needs.set-op-model.outputs.active_gki_keys }}
+          SUSFS_HASH_ANDROID12_5_10: ${{ needs.set-op-model.outputs.susfs_hash_android12_5_10 }}
+          SUSFS_HASH_ANDROID13_5_15: ${{ needs.set-op-model.outputs.susfs_hash_android13_5_15 }}
+          SUSFS_HASH_ANDROID14_6_1: ${{ needs.set-op-model.outputs.susfs_hash_android14_6_1 }}
+          SUSFS_HASH_ANDROID15_6_6: ${{ needs.set-op-model.outputs.susfs_hash_android15_6_6 }}
+          SUSFS_HASH_ANDROID16_6_12: ${{ needs.set-op-model.outputs.susfs_hash_android16_6_12 }}
+          KSU_OPTIONS_NORMALIZED: ${{ needs.set-op-model.outputs.ksu_options_normalized }}
+        run: |
+          set -euo pipefail
+          echo "::group::Prepare upstream patch snapshots"
+          mkdir -p artifacts staging
+          
+          retry_curl() {
+            local url="$1" out="$2"
+            local attempt=1
+            while [ "$attempt" -le 5 ]; do
+              if curl -LfsS --connect-timeout 30 --max-time 600 -H "User-Agent: Mozilla/5.0" "$url" -o "$out" && [ -s "$out" ]; then
+                return 0
+              fi
+              echo "::warning::Download failed ($url, attempt $attempt/5); backing off..."
+              sleep $(( attempt * 5 + RANDOM % 6 ))
+              attempt=$(( attempt + 1 ))
+            done
+            echo "::error::Failed to download $url after 5 attempts"
+            return 1
+          }
+          
+          if ! [[ "$KERNEL_PATCHES_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid kernel_patches SHA '$KERNEL_PATCHES_SHA' (expected 40-char hash from set-op-model)"
+            exit 1
+          fi
+          
+          # --- kernel_patches snapshot at the exact resolved SHA ---
+          # (archive files only; the build action needs no .git metadata)
+          kernel_patches_url="https://github.com/WildKernels/kernel_patches/archive/${KERNEL_PATCHES_SHA}.tar.gz"
+          retry_curl "$kernel_patches_url" staging/kernel-patches-src.tar.gz
+          mkdir -p staging/kernel_patches
+          tar -xzf staging/kernel-patches-src.tar.gz -C staging/kernel_patches --strip-components=1 --no-same-owner
+          printf '%s\n' "$KERNEL_PATCHES_SHA" > staging/kernel_patches/.wild-upstream-sha
+          tar -czf "artifacts/kernel-patches-${KERNEL_PATCHES_SHA}.tar.gz" -C staging kernel_patches
+          echo "✅ kernel_patches snapshot: $KERNEL_PATCHES_SHA ($(du -h "artifacts/kernel-patches-${KERNEL_PATCHES_SHA}.tar.gz" | cut -f1))"
+          rm -rf staging/kernel_patches staging/kernel-patches-src.tar.gz
+          
+          # --- SUSFS snapshots: one per active KMI branch/hash ---
+          declare -A SUSFS_HASHES=(
+            ["android12-5.10"]="$SUSFS_HASH_ANDROID12_5_10"
+            ["android13-5.15"]="$SUSFS_HASH_ANDROID13_5_15"
+            ["android14-6.1"]="$SUSFS_HASH_ANDROID14_6_1"
+            ["android15-6.6"]="$SUSFS_HASH_ANDROID15_6_6"
+            ["android16-6.12"]="$SUSFS_HASH_ANDROID16_6_12"
+          )
+          IFS=',' read -ra active_keys <<< "$ACTIVE_GKI_KEYS"
+          for key in "${active_keys[@]:-}"; do
+            [ -n "$key" ] || continue
+            sha="${SUSFS_HASHES[$key]:-}"
+            if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Missing/invalid resolved SUSFS hash for $key: '$sha'"
+              exit 1
+            fi
+            susfs_url="https://gitlab.com/api/v4/projects/simonpunk%2Fsusfs4ksu/repository/archive.tar.gz?sha=${sha}"
+            retry_curl "$susfs_url" staging/susfs-src.tar.gz
+            mkdir -p staging/susfs4ksu
+            tar -xzf staging/susfs-src.tar.gz -C staging/susfs4ksu --strip-components=1 --no-same-owner
+            printf '%s\n' "$sha" > staging/susfs4ksu/.wild-upstream-sha
+            tar -czf "artifacts/susfs-${key}-${sha}.tar.gz" -C staging susfs4ksu
+            echo "✅ SUSFS snapshot $key: $sha ($(du -h "artifacts/susfs-${key}-${sha}.tar.gz" | cut -f1))"
+            rm -rf staging/susfs4ksu staging/susfs-src.tar.gz
+          done
+          # --- KernelSU setup.sh snapshots (one per selected type) ---
+          # Fetched by each option's ref (branch/tag/sha all valid in raw URLs);
+          # build legs download by matrix.ksu_type + matrix.ksu_hash.
+          for opt_type in KSUN KSU; do
+            opt_ref=$(echo "$KSU_OPTIONS_NORMALIZED" | jq -r --arg t "$opt_type" 'map(select(.type == $t))[0].hash // empty')
+            [ -n "$opt_ref" ] || continue
+            case "$opt_type" in
+              KSUN) opt_repo="KernelSU-Next/KernelSU-Next" ;;
+              *) opt_repo="tiann/KernelSU" ;;
+            esac
+            safe_ref=$(printf '%s' "$opt_ref" | tr -c 'A-Za-z0-9._-' '_')
+            out_name="$(echo "$opt_type" | tr '[:upper:]' '[:lower:]')-setup-${safe_ref}.sh"
+            retry_curl "https://raw.githubusercontent.com/${opt_repo}/${opt_ref}/kernel/setup.sh" "artifacts/${out_name}"
+            if ! head -n 1 "artifacts/${out_name}" | grep -q '^#!/bin/sh'; then
+              echo "::error::Downloaded setup.sh for $opt_repo@$opt_ref does not look like a shell script"
+              exit 1
+            fi
+            echo "✅ KSU setup snapshot: $out_name ($(du -h "artifacts/${out_name}" | cut -f1))"
+          done
+          echo "::endgroup::"
+      - name: Upload kernel_patches snapshot
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-patches-${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}.tar.gz
+          path: artifacts/kernel-patches-${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}.tar.gz
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload SUSFS android12-5.10 snapshot
+        if: ${{ contains(needs.set-op-model.outputs.active_gki_keys, 'android12-5.10') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: susfs-android12-5.10-${{ needs.set-op-model.outputs.susfs_hash_android12_5_10 }}.tar.gz
+          path: artifacts/susfs-android12-5.10-${{ needs.set-op-model.outputs.susfs_hash_android12_5_10 }}.tar.gz
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload SUSFS android13-5.15 snapshot
+        if: ${{ contains(needs.set-op-model.outputs.active_gki_keys, 'android13-5.15') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: susfs-android13-5.15-${{ needs.set-op-model.outputs.susfs_hash_android13_5_15 }}.tar.gz
+          path: artifacts/susfs-android13-5.15-${{ needs.set-op-model.outputs.susfs_hash_android13_5_15 }}.tar.gz
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload SUSFS android14-6.1 snapshot
+        if: ${{ contains(needs.set-op-model.outputs.active_gki_keys, 'android14-6.1') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: susfs-android14-6.1-${{ needs.set-op-model.outputs.susfs_hash_android14_6_1 }}.tar.gz
+          path: artifacts/susfs-android14-6.1-${{ needs.set-op-model.outputs.susfs_hash_android14_6_1 }}.tar.gz
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload SUSFS android15-6.6 snapshot
+        if: ${{ contains(needs.set-op-model.outputs.active_gki_keys, 'android15-6.6') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: susfs-android15-6.6-${{ needs.set-op-model.outputs.susfs_hash_android15_6_6 }}.tar.gz
+          path: artifacts/susfs-android15-6.6-${{ needs.set-op-model.outputs.susfs_hash_android15_6_6 }}.tar.gz
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload SUSFS android16-6.12 snapshot
+        if: ${{ contains(needs.set-op-model.outputs.active_gki_keys, 'android16-6.12') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: susfs-android16-6.12-${{ needs.set-op-model.outputs.susfs_hash_android16_6_12 }}.tar.gz
+          path: artifacts/susfs-android16-6.12-${{ needs.set-op-model.outputs.susfs_hash_android16_6_12 }}.tar.gz
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload KernelSU-Next setup.sh snapshot
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/ksun-setup-*.sh
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload KernelSU setup.sh snapshot
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/ksu-setup-*.sh
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: ignore
+
   build:
     name: build (${{ matrix.model }}, ${{ matrix.soc }}, ${{ matrix.branch }}, ${{ matrix.manifest }}, ${{ matrix.android_version }}, ${{ matrix.kernel_version }}, ${{ matrix.os_version }}, ${{ matrix.ksu_type }})
-    needs: [set-op-model, mirror_toolchain, prepare_ccache]
+    needs: [set-op-model, mirror_toolchain, prepare_ccache, prepare_upstream_sources]
     if: |
       !cancelled() &&
       needs.set-op-model.result == 'success' &&
+      needs.prepare_upstream_sources.result == 'success' &&
       (needs.mirror_toolchain.result == 'success' || needs.mirror_toolchain.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -610,6 +822,52 @@ jobs:
       - name: 🧹 Emergency Disk Cleanup
         if: ${{ matrix.disk_cleanup }}
         uses: ./.github/actions/disk-cleanup
+
+      - name: Get kernel_patches snapshot (downloaded once by prepare_upstream_sources)
+        uses: actions/download-artifact@v8
+        with:
+          name: kernel-patches-${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}.tar.gz
+          path: upstream-snapshots
+
+      - name: Get SUSFS snapshot for this KMI (downloaded once)
+        if: ${{ matrix.susfs }}
+        uses: actions/download-artifact@v8
+        with:
+          name: susfs-${{ matrix.android_version }}-${{ matrix.kernel_version }}-${{ matrix.susfs_resolved_hash }}.tar.gz
+          path: upstream-snapshots
+
+      - name: Extract prefetched upstream sources
+        shell: bash
+        env:
+          KERNEL_PATCHES_SHA: ${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}
+          SUSFS_RESOLVED_HASH: ${{ matrix.susfs_resolved_hash }}
+        run: |
+          set -euo pipefail
+          echo "::group::Extract prefetched upstream sources"
+          tar -xzf "upstream-snapshots/kernel-patches-${KERNEL_PATCHES_SHA}.tar.gz" --no-same-owner
+          if [ "${{ matrix.susfs }}" = "true" ]; then
+            tar -xzf "upstream-snapshots/susfs-${{ matrix.android_version }}-${{ matrix.kernel_version }}-${SUSFS_RESOLVED_HASH}.tar.gz" --no-same-owner
+          fi
+          rm -rf upstream-snapshots
+          echo "kernel_patches: $(cat kernel_patches/.wild-upstream-sha)"
+          if [ "${{ matrix.susfs }}" = "true" ]; then
+            echo "susfs4ksu (${{ matrix.android_version }}-${{ matrix.kernel_version }}): $(cat susfs4ksu/.wild-upstream-sha)"
+          fi
+          echo "::endgroup::"
+
+      - name: Get KernelSU-Next setup.sh snapshot (downloaded once)
+        if: ${{ matrix.ksu_type == 'KSUN' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ksun-setup-${{ matrix.ksu_hash }}.sh
+          path: ksu-setup
+
+      - name: Get KernelSU setup.sh snapshot (downloaded once)
+        if: ${{ matrix.ksu_type == 'KSU' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ksu-setup-${{ matrix.ksu_hash }}.sh
+          path: ksu-setup
 
       - name: Install Minimal Dependencies
         run: |
@@ -716,6 +974,12 @@ jobs:
         shell: bash
         run: |
           echo "config_json=$(jq -nc --argjson m '${{ toJSON(matrix) }}' '$m | del(.ksu_type, .ksu_hash, .ksu_resolved_hash)')" >> "$GITHUB_OUTPUT"
+          safe_ksu_ref=$(printf '%s' '${{ matrix.ksu_hash }}' | tr -c 'A-Za-z0-9._-' '_')
+          if [ "${{ matrix.ksu_type }}" = "KSUN" ]; then
+            echo "ksu_setup_path=${{ github.workspace }}/ksu-setup/ksun-setup-${safe_ksu_ref}.sh" >> "$GITHUB_OUTPUT"
+          else
+            echo "ksu_setup_path=${{ github.workspace }}/ksu-setup/ksu-setup-${safe_ksu_ref}.sh" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: 🔨 Build Kernel
         id: build
@@ -725,6 +989,8 @@ jobs:
           ksu_type: ${{ matrix.ksu_type }}
           ksu_branch_or_hash: ${{ matrix.ksu_resolved_hash }}
           susfs_commit_hash_or_branch: ${{ matrix.susfs_resolved_hash }}
+          kernel_patches_commit_hash_or_branch: ${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}
+          ksu_setup_script_path: ${{ steps.prepare_config.outputs.ksu_setup_path }}
           optimize_level: ${{ inputs.optimize_level }}
           mlgo: ${{ inputs.mlgo }}
           build_timestamp: ${{ inputs.build_timestamp }}
@@ -942,6 +1208,8 @@ jobs:
           
           # Remove ccache-binary artifacts
           rm -f ./downloaded-artifacts/ccache-binary.zip
+          # Remove run-only upstream snapshot artifacts (not release assets)
+          rm -f ./downloaded-artifacts/kernel-patches-*.tar.gz ./downloaded-artifacts/susfs-*.tar.gz
           
           # Collect build metadata
           declare -A device_info
@@ -1125,6 +1393,7 @@ jobs:
           fi
           cat << EOF >> release_notes.md
           | **SUSFS Version** | \`$SUSFS_BASE_VERSION\` |
+          | **kernel_patches Commit** | \`${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}\` |
           | **Optimization Level** | \`$OPTIMIZE_LEVEL\` |
           | **MLGO** | \`$MLGO\` |
           | **Clean Build** | $( [ "$CLEAN_BUILD" = "true" ] && echo "✅ Yes (no ccache)" || echo "❌ No (ccache enabled)" ) |
