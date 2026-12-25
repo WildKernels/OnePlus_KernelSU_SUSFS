@@ -33,6 +33,11 @@ inputs:
     required: false
     type: string
     default: ""
+  abi_prev_symvers_dir:
+    description: 'Directory with previous release abi-<model>_<os>/Module.symvers files (empty = skip previous-release ABI comparison)'
+    required: false
+    type: string
+    default: ""
   build_timestamp:
     description: 'Custom kernel build timestamp shown in uname -a (e.g. "Tue Feb 10 10:01:02 UTC 2026"). Leave empty to use the current build time.'
     required: false
@@ -2250,6 +2255,90 @@ runs:
         ccache -s
         echo "============================================"
         echo "::endgroup::"
+
+    - name: 🔎 ABI CRC check (warn-only)
+      shell: bash
+      run: |
+        set -uo pipefail
+        echo "::group::ABI CRC check (warn-only)"
+
+        CHECKER=""
+        for cand in \
+          "$GITHUB_WORKSPACE/action-source/scripts/check_abi.py" \
+          "$GITHUB_WORKSPACE/scripts/check_abi.py" \
+          "${{ github.action_path }}/../../../scripts/check_abi.py"; do
+          if [ -f "$cand" ]; then
+            CHECKER="$cand"
+            break
+          fi
+        done
+        if [ -z "$CHECKER" ]; then
+          echo "::warning::scripts/check_abi.py not found; skipping ABI check"
+          echo "::endgroup::"
+          exit 0
+        fi
+
+        ENTRY="abi-${OP_MODEL}_${OP_OS_VERSION}"
+        ABI_STAGE="$(mktemp -d)"
+        ARGS=(--label "${OP_MODEL}_${OP_OS_VERSION}" --report "$ABI_STAGE/abi-check.txt" --save-candidate "$ABI_STAGE/Module.symvers")
+
+        CANDIDATE_SCOPE="vmlinux"
+        if [ "${{ inputs.debug }}" = "true" ]; then
+          CANDIDATE_SCOPE="full"
+        fi
+        if [ -s "$COMMON_KERNEL_FOLDER/out/Module.symvers" ]; then
+          ARGS+=(--candidate-symvers "$COMMON_KERNEL_FOLDER/out/Module.symvers")
+        elif [ -s "$COMMON_KERNEL_FOLDER/out/vmlinux.symvers" ]; then
+          ARGS+=(--candidate-symvers "$COMMON_KERNEL_FOLDER/out/vmlinux.symvers")
+        fi
+        ARGS+=(--candidate-scope "$CANDIDATE_SCOPE")
+
+        GKI_REF=""
+        for rel in gki/aarch64/abi.stg android/abi_gki_aarch64.stg android/abi_gki_aarch64.xml; do
+          if [ -f "$COMMON_KERNEL_FOLDER/$rel" ]; then
+            GKI_REF="$COMMON_KERNEL_FOLDER/$rel"
+            break
+          fi
+        done
+        if [ -n "$GKI_REF" ]; then
+          ARGS+=(--gki-raw "$GKI_REF")
+          if [ -f "$GKI_REF.allowed_breaks" ]; then
+            ARGS+=(--gki-allowed-breaks "$GKI_REF.allowed_breaks")
+          fi
+          for rel in gki/aarch64/symbols/base gki/aarch64/symbols/oplus android/abi_gki_aarch64 android/abi_gki_aarch64_oplus; do
+            if [ -f "$COMMON_KERNEL_FOLDER/$rel" ]; then
+              ARGS+=(--gki-filter-list "$COMMON_KERNEL_FOLDER/$rel")
+            fi
+          done
+        fi
+
+        # Missing prev baseline / GKI reference is folded into the
+        # checker's single summary annotation (no separate notices).
+        PREV_FILE="${{ inputs.abi_prev_symvers_dir }}/${ENTRY}/Module.symvers"
+        if [ -n "${{ inputs.abi_prev_symvers_dir }}" ] && [ -f "$PREV_FILE" ]; then
+          ARGS+=(--prev-symvers "$PREV_FILE")
+        fi
+
+        python3 "$CHECKER" check "${ARGS[@]}" || echo "::warning::ABI checker failed for ${ENTRY} (continuing)"
+
+        STAGE_FILES=()
+        [ -f "$ABI_STAGE/Module.symvers" ] && STAGE_FILES+=(Module.symvers)
+        [ -f "$ABI_STAGE/abi-check.txt" ] && STAGE_FILES+=(abi-check.txt)
+        if [ ${#STAGE_FILES[@]} -gt 0 ]; then
+          tar -czf "$ARTIFACTS_FOLDER/${ENTRY}.tar.gz" -C "$ABI_STAGE" "${STAGE_FILES[@]}"
+        fi
+        echo "::endgroup::"
+
+    - name: Upload ABI symvers
+      if: ${{ always() && !cancelled() && steps.build_kernel_step.conclusion == 'success' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: abi-${{ env.OP_MODEL }}_${{ env.OP_OS_VERSION }}.tar.gz
+        path: ${{ env.ARTIFACTS_FOLDER }}/abi-${{ env.OP_MODEL }}_${{ env.OP_OS_VERSION }}.tar.gz
+        archive: false
+        compression-level: 0
+        retention-days: 7
+        if-no-files-found: warn
 
     - name: 📊 ccache Post-Build Statistics
       id: ccache_stats

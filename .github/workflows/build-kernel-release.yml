@@ -797,6 +797,32 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      - name: Store previous release ABI symvers (for warn-only ABI diff)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          mkdir -p artifacts prev-abi
+          PREV_TAG=$(gh release list --limit 5 --json tagName,isDraft --jq '[.[] | select(.isDraft == false)][0].tagName // empty' 2>/dev/null || true)
+          if [ -n "$PREV_TAG" ] && gh release download "$PREV_TAG" --pattern abi-symvers.tar.gz --dir prev-abi >/dev/null 2>&1; then
+            cp prev-abi/abi-symvers.tar.gz artifacts/abi-prev-symvers.tar.gz
+            echo "::notice::Previous ABI symvers taken from release $PREV_TAG"
+          else
+            echo "::warning::No previous release abi-symvers.tar.gz found; previous-release ABI comparison will be skipped for this run"
+            tar -czf artifacts/abi-prev-symvers.tar.gz -C prev-abi .
+          fi
+
+      - name: Upload previous release ABI symvers
+        uses: actions/upload-artifact@v7
+        with:
+          name: abi-prev-symvers.tar.gz
+          path: artifacts/abi-prev-symvers.tar.gz
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: warn
+
   build:
     name: build (${{ matrix.model }}, ${{ matrix.soc }}, ${{ matrix.branch }}, ${{ matrix.manifest }}, ${{ matrix.android_version }}, ${{ matrix.kernel_version }}, ${{ matrix.os_version }}, ${{ matrix.ksu_type }})
     needs: [set-op-model, mirror_toolchain, prepare_ccache, prepare_upstream_sources]
@@ -868,6 +894,18 @@ jobs:
         with:
           name: ksu-setup-${{ matrix.ksu_hash }}.sh
           path: ksu-setup
+
+      - name: Get previous release ABI symvers (downloaded once)
+        uses: actions/download-artifact@v8
+        with:
+          name: abi-prev-symvers.tar.gz
+          path: abi-prev
+
+      - name: Extract previous release ABI symvers
+        shell: bash
+        run: |
+          mkdir -p abi-prev/prev
+          tar -xzf abi-prev/abi-prev-symvers.tar.gz -C abi-prev/prev || echo "::warning::Could not extract previous ABI symvers; previous-release ABI comparison will be skipped"
 
       - name: Install Minimal Dependencies
         run: |
@@ -991,6 +1029,7 @@ jobs:
           susfs_commit_hash_or_branch: ${{ matrix.susfs_resolved_hash }}
           kernel_patches_commit_hash_or_branch: ${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}
           ksu_setup_script_path: ${{ steps.prepare_config.outputs.ksu_setup_path }}
+          abi_prev_symvers_dir: ${{ github.workspace }}/abi-prev/prev
           optimize_level: ${{ inputs.optimize_level }}
           mlgo: ${{ inputs.mlgo }}
           build_timestamp: ${{ inputs.build_timestamp }}
@@ -1588,6 +1627,32 @@ jobs:
               gh release upload "${{ env.NEW_TAG }}" "$file" --clobber
             fi
           done
+
+      - name: 📤 Upload ABI symvers archive
+        shell: bash
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          abi_tars=()
+          for t in ./downloaded-artifacts/abi-*.tar.gz; do
+            case "$(basename "$t")" in
+              abi-prev-symvers.tar.gz) continue ;;
+            esac
+            abi_tars+=("$t")
+          done
+          if [ ${#abi_tars[@]} -eq 0 ]; then
+            echo "::warning::No per-device ABI symvers artifacts found; skipping abi-symvers.tar.gz upload"
+            exit 0
+          fi
+          mkdir -p abi-pack
+          for t in "${abi_tars[@]}"; do
+            entry=$(basename "$t" .tar.gz)
+            mkdir -p "abi-pack/$entry"
+            tar -xzf "$t" -C "abi-pack/$entry" || echo "::warning::Failed to unpack $t"
+          done
+          tar -czf abi-symvers.tar.gz -C abi-pack .
+          echo "Uploading abi-symvers.tar.gz (${#abi_tars[@]} device entries) to ${{ env.NEW_TAG }}..."
+          gh release upload "${{ env.NEW_TAG }}" abi-symvers.tar.gz --clobber
 
       - name: 📊 Release summary
         if: success()
