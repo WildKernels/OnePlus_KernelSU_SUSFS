@@ -1,4 +1,10 @@
 {
+  "android_kernel_common_oneplus_sm8975": {
+    "oneplus/sm8975_c_17.0_oneplus_16": "4c72a990def38daf1fdeff8a922be1879a2b2121|6.18.21"
+  },
+  "android_kernel_oneplus_sm8975": {
+    "oneplus/sm8975_c_17.0_oneplus_16": "0e4693b7b87268a642ba1f36e2bc63b93612daf4|6.11.0"
+  },
   "kernel_manifest": {
     "oneplus/sm6375": "c76cb2c2fb25bf0ec17a47dfa28bda4b63a37531|{\"README.md\":\"aefc22999a7a34e50aeec8ca59aafea0b3a1c247\",\"oneplus_nord_ce4_lite_5g_b.xml\":\"3a2fec53dad1a55fc0197bc316fdeb4f41c51e96\",\"oneplus_nord_ce4_lite_5g_v.xml\":\"8f9802a14b52cca16f3371137dae8e1e59202ea2\"}",
     "oneplus/sm7550": "eff37073c8f7aa122a13eb12adc9163e440fa776|{\"README.md\":\"150d8f5d8f66515c365d564e2095e732332fcbce\",\"oneplus_nord_ce4_b.xml\":\"5246e121a5afb5b0849cdbcab56871b2b9cdf47e\",\"oneplus_nord_ce4_v.xml\":\"ea95a5089b5a27896860dfe5323f7d9ace6051ef\"}",
