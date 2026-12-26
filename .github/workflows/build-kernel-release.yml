@@ -17,19 +17,23 @@ on:
         required: true
         type: choice
         options:
+          - A14+15+16+17
           - A14+15+16
           - CANARY
+          - A16+17
           - A15+16
           - A14+15
+          - A17
           - A16
           - A15
           - A14
+          - android17-6.18
           - android16-6.12
           - android15-6.6
           - android14-6.1
           - android13-5.15
           - android12-5.10
-        default: A14+15+16
+        default: A14+15+16+17
       ksu_options:
         description: 'Enter KernelSU build json'
         required: true
@@ -85,6 +89,11 @@ on:
         type: string
         default: ''
 
+      android17-6_18_susfs_branch_or_commit:
+        description: 'Enter SusFS Branch or commit hash for android17-6.18'
+        type: string
+        default: ''
+
 jobs:
   set-op-model:
     runs-on: ubuntu-24.04
@@ -98,6 +107,7 @@ jobs:
       susfs_hash_android14_6_1:  ${{ steps.set-matrix.outputs.susfs_hash_android14_6_1 }}
       susfs_hash_android15_6_6:  ${{ steps.set-matrix.outputs.susfs_hash_android15_6_6 }}
       susfs_hash_android16_6_12: ${{ steps.set-matrix.outputs.susfs_hash_android16_6_12 }}
+      susfs_hash_android17_6_18: ${{ steps.set-matrix.outputs.susfs_hash_android17_6_18 }}
       ksu_resolved_hash:    ${{ steps.set-matrix.outputs.ksu_resolved_hash }}
       kernel_patches_resolved_hash: ${{ steps.set-matrix.outputs.kernel_patches_resolved_hash }}
       ksu_options_normalized: ${{ steps.set-matrix.outputs.ksu_options_normalized }}
@@ -179,15 +189,25 @@ jobs:
               jq_filter="."
               ;;
             A14+15+16)
+              jq_filter="map(select(.os_version == \"A14\" or .os_version == \"A15\" or .os_version == \"A16\"))"
+              ;;
+            A14+15+16+17)
+              jq_filter="map(select(.os_version == \"A14\" or .os_version == \"A15\" or .os_version == \"A16\" or .os_version == \"A17\"))"
               ;;
             A15+16)
               jq_filter="map(select(.os_version == \"A15\" or .os_version == \"A16\"))"
+              ;;
+            A16+17)
+              jq_filter="map(select(.os_version == \"A16\" or .os_version == \"A17\"))"
               ;;
             A14+15)
               jq_filter="map(select(.os_version == \"A14\" or .os_version == \"A15\"))"
               ;;
             A16)
               jq_filter="map(select(.os_version == \"A16\"))"
+              ;;
+            A17)
+              jq_filter="map(select(.os_version == \"A17\"))"
               ;;
             A15)
               jq_filter="map(select(.os_version == \"A15\"))"
@@ -199,11 +219,11 @@ jobs:
               # Extract android version and kernel version
               IFS='-' read -r av kv <<< "$input"
               
-              # Build android*-* only for A15 and A16
-              jq_filter="map(select(.os_version == \"A15\" or .os_version == \"A16\")) | map(select(.android_version == \"$av\" and .kernel_version == \"$kv\"))"
+              # Build android*-* only for A15, A16 and A17
+              jq_filter="map(select(.os_version == \"A15\" or .os_version == \"A16\" or .os_version == \"A17\")) | map(select(.android_version == \"$av\" and .kernel_version == \"$kv\"))"
               
               echo "ℹ️  Android-Kernel filter applied: $av-$kv"
-              echo "   Restricted to: A15 and A16 only"
+              echo "   Restricted to: A15, A16 and A17 only"
               ;;
             *)
               echo "::warning::Unknown input '$input'. Using empty filter."
@@ -340,6 +360,7 @@ jobs:
             ["android14-6.1"]="gki-android14-6.1"
             ["android15-6.6"]="gki-android15-6.6"
             ["android16-6.12"]="gki-android16-6.12"
+            ["android17-6.18"]="gki-android17-6.18"
           )
           
           declare -A user_inputs=(
@@ -348,6 +369,7 @@ jobs:
             ["android14-6.1"]="${{ inputs.android14-6_1_susfs_branch_or_commit }}"
             ["android15-6.6"]="${{ inputs.android15-6_6_susfs_branch_or_commit }}"
             ["android16-6.12"]="${{ inputs.android16-6_12_susfs_branch_or_commit }}"
+            ["android17-6.18"]="${{ inputs.android17-6_18_susfs_branch_or_commit }}"
           )
           
           mapfile -t active_keys < <(
@@ -430,6 +452,7 @@ jobs:
           echo "susfs_hash_android14_6_1=${susfs_hashes[android14-6.1]:-unknown}"   >> "$GITHUB_OUTPUT"
           echo "susfs_hash_android15_6_6=${susfs_hashes[android15-6.6]:-unknown}"   >> "$GITHUB_OUTPUT"
           echo "susfs_hash_android16_6_12=${susfs_hashes[android16-6.12]:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "susfs_hash_android17_6_18=${susfs_hashes[android17-6.18]:-unknown}" >> "$GITHUB_OUTPUT"
           
           # SUSFS_VERSION — only when releasing
           if [ "${{ inputs.make_release }}" = "true" ]; then
@@ -466,12 +489,14 @@ jobs:
             --arg a14 "${susfs_hashes[android14-6.1]:-unknown}" \
             --arg a15 "${susfs_hashes[android15-6.6]:-unknown}" \
             --arg a16 "${susfs_hashes[android16-6.12]:-unknown}" \
+            --arg a17 "${susfs_hashes[android17-6.18]:-unknown}" \
             '{
               "android12-5.10": $a12,
               "android13-5.15": $a13,
               "android14-6.1":  $a14,
               "android15-6.6":  $a15,
-              "android16-6.12": $a16
+              "android16-6.12": $a16,
+              "android17-6.18": $a17
             }')
           
           echo "$susfs_hashes_json" > susfs_lookup_temp.json
@@ -561,6 +586,7 @@ jobs:
             ["android14-6.1"]="${{ inputs.android14-6_1_susfs_branch_or_commit }}"
             ["android15-6.6"]="${{ inputs.android15-6_6_susfs_branch_or_commit }}"
             ["android16-6.12"]="${{ inputs.android16-6_12_susfs_branch_or_commit }}"
+            ["android17-6.18"]="${{ inputs.android17-6_18_susfs_branch_or_commit }}"
           )
           
           declare -A step_hashes=(
@@ -569,6 +595,7 @@ jobs:
             ["android14-6.1"]="${{ steps.set-matrix.outputs.susfs_hash_android14_6_1 }}"
             ["android15-6.6"]="${{ steps.set-matrix.outputs.susfs_hash_android15_6_6 }}"
             ["android16-6.12"]="${{ steps.set-matrix.outputs.susfs_hash_android16_6_12 }}"
+            ["android17-6.18"]="${{ steps.set-matrix.outputs.susfs_hash_android17_6_18 }}"
           )
           
           # Iterate only on the GKI versions present in this run
@@ -597,7 +624,7 @@ jobs:
           # Add A restriction note for android-kernel filters
           if [[ "${{ inputs.op_model }}" == android*-*.* ]]; then
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "> **⚠️ Android-Kernel Filter:** Only A15 and A16 devices will be built for \`${{ inputs.op_model }}\`" >> $GITHUB_STEP_SUMMARY
+            echo "> **⚠️ Android-Kernel Filter:** Only A15, A16 and A17 devices will be built for \`${{ inputs.op_model }}\`" >> $GITHUB_STEP_SUMMARY
           fi
 
   mirror_toolchain:
@@ -666,6 +693,7 @@ jobs:
           SUSFS_HASH_ANDROID14_6_1: ${{ needs.set-op-model.outputs.susfs_hash_android14_6_1 }}
           SUSFS_HASH_ANDROID15_6_6: ${{ needs.set-op-model.outputs.susfs_hash_android15_6_6 }}
           SUSFS_HASH_ANDROID16_6_12: ${{ needs.set-op-model.outputs.susfs_hash_android16_6_12 }}
+          SUSFS_HASH_ANDROID17_6_18: ${{ needs.set-op-model.outputs.susfs_hash_android17_6_18 }}
           KSU_OPTIONS_NORMALIZED: ${{ needs.set-op-model.outputs.ksu_options_normalized }}
         run: |
           set -euo pipefail
@@ -710,6 +738,7 @@ jobs:
             ["android14-6.1"]="$SUSFS_HASH_ANDROID14_6_1"
             ["android15-6.6"]="$SUSFS_HASH_ANDROID15_6_6"
             ["android16-6.12"]="$SUSFS_HASH_ANDROID16_6_12"
+            ["android17-6.18"]="$SUSFS_HASH_ANDROID17_6_18"
           )
           IFS=',' read -ra active_keys <<< "$ACTIVE_GKI_KEYS"
           for key in "${active_keys[@]:-}"; do
@@ -817,6 +846,17 @@ jobs:
         with:
           name: susfs-android16-6.12-${{ needs.set-op-model.outputs.susfs_hash_android16_6_12 }}.tar.gz
           path: artifacts/susfs-android16-6.12-${{ needs.set-op-model.outputs.susfs_hash_android16_6_12 }}.tar.gz
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload SUSFS android17-6.18 snapshot
+        if: ${{ contains(needs.set-op-model.outputs.active_gki_keys, 'android17-6.18') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: susfs-android17-6.18-${{ needs.set-op-model.outputs.susfs_hash_android17_6_18 }}.tar.gz
+          path: artifacts/susfs-android17-6.18-${{ needs.set-op-model.outputs.susfs_hash_android17_6_18 }}.tar.gz
           archive: false
           compression-level: 0
           retention-days: 7

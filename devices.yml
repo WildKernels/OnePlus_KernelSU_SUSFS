@@ -2,7 +2,7 @@
 #
 # Workflow: edit this file, then run:  python3 scripts/generate_devices.py
 # Generated outputs (committed; CI reads these exactly as before):
-#   configs/{a14,a15,a16}/*.json
+#   configs/{a14,a15,a16,a17}/*.json
 #
 # Manifests are NOT generated. Edit manifests/*.xml directly as before;
 # each device entry's `manifest:` field is just the filename to reference.
@@ -58,6 +58,14 @@ kmi_defaults:
     rust_build: true
     disk_cleanup: true
     bbr3: false
+  android17-6.18:
+    lto: none
+    c_compiler: kernel_platform/prebuilts/clang/host/linux-x86/clang-r584948c/bin
+    rust_compiler: kernel_platform/prebuilts/rust/linux-x86/1.91.1.p2/bin
+    rust_build: true
+    disk_cleanup: true
+    susfs: false
+    bbr3: false
 branch_defaults:
   wild/mt6895:
     blacklist_profile: dimensity8000-9000
@@ -66,13 +74,13 @@ branch_defaults:
   wild/sm8735:
     zyc_compiler: ''
   wild/sm8845:
-    blacklist_profile: canoe
+    blacklist_profile: canoe-hawi
   wild/sm8850:
-    blacklist_profile: canoe
+    blacklist_profile: canoe-hawi
 blacklist_profiles:
   common: kernelsu,oplus_security_guard,oplus_qr_scan,oplus_score,oplus_vip_task,oplus_dns_cache,oplus_network_linkpower_module,oplus_data_module,oplus_secure_harden,oplus_security_keventupload,oplus_secure_guard_new,oplus_secure_guard,coresight_tpda,coresight_tgu,coresight_trace_noc,coresight_cti,coresight_qmi,coresight_dummy,coresight_remote_etm,coresight_tpdm,coresight_uetm,coresight_stm,coresight_tmc_sec,f_fs_ipc_log,qcom_iommu_debug,qti_battery_debug,rdbg,stm_heartbeat,stm_p_ost,stm_core,stm_ftrace,stm_console,spmi_pmic_arb_debug
   dimensity8000-9000: kernelsu,oplus_qr_scan,oplus_score,oplus_vip_task,oplus_dns_cache,oplus_network_linkpower_module,oplus_data_module,oplus_secure_guard_new,oplus_secure_guard,coresight_tpda,coresight_tgu,coresight_trace_noc,coresight_cti,coresight_qmi,coresight_dummy,coresight_remote_etm,coresight_tpdm,coresight_uetm,coresight_stm,coresight_tmc_sec,f_fs_ipc_log,qcom_iommu_debug,qti_battery_debug,rdbg,stm_heartbeat,stm_p_ost,stm_core,stm_ftrace,stm_console,spmi_pmic_arb_debug
-  canoe: kernelsu,oplus_security_guard,oplus_qr_scan,oplus_score,oplus_vip_task,oplus_dns_cache,oplus_network_linkpower_module,oplus_data_module,oplus_secure_harden,oplus_security_keventupload,oplus_secure_guard_new,oplus_secure_guard,coresight_tpda,coresight_tgu,coresight_trace_noc,coresight_cti,coresight_qmi,coresight_dummy,coresight_remote_etm,coresight_tpdm,coresight_uetm,coresight_stm,coresight_tmc_sec,f_fs_ipc_log,qti_battery_debug,rdbg,stm_heartbeat,stm_p_ost,stm_core,stm_ftrace,stm_console,spmi_pmic_arb_debug
+  canoe-hawi: kernelsu,oplus_security_guard,oplus_qr_scan,oplus_score,oplus_vip_task,oplus_dns_cache,oplus_network_linkpower_module,oplus_data_module,oplus_secure_harden,oplus_security_keventupload,oplus_secure_guard_new,oplus_secure_guard,coresight_tpda,coresight_tgu,coresight_trace_noc,coresight_cti,coresight_qmi,coresight_dummy,coresight_remote_etm,coresight_tpdm,coresight_uetm,coresight_stm,coresight_tmc_sec,f_fs_ipc_log,qti_battery_debug,rdbg,stm_heartbeat,stm_p_ost,stm_core,stm_ftrace,stm_console,spmi_pmic_arb_debug
 devices:
 - model: OP-ACE
   soc: dimensity8000
@@ -1299,3 +1307,11 @@ devices:
   android_version: android16
   kernel_version: '6.12'
   os_version: A16
+- model: OP16
+  soc: hawi
+  branch: wild/sm8975
+  manifest: oneplus_16_x.xml
+  android_version: android17
+  kernel_version: '6.18'
+  os_version: A17
+  blacklist_profile: canoe-hawi

@@ -22,12 +22,14 @@ on:
         options:
           - ALL
           # Kernel Versions
+          - android17-6.18
           - android16-6.12
           - android15-6.6
           - android14-6.1
           - android13-5.15
           - android12-5.10
           # OnePlus Phones
+          - OP16
           - OP15T
           - OP15r
           - OP15
