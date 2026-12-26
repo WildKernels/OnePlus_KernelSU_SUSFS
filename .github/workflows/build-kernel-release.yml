@@ -1094,7 +1094,12 @@ jobs:
               echo "$setting" >> "$GITHUB_ENV"
             done
             
-            if ccache --help 2>&1 | grep -q 'depend_mode'; then
+            # Gate on --print-config, not --help: the custom ccache binary
+            # (master.8afa91b9) does not list depend_mode in --help, so the
+            # old check never enabled depend mode. Without it, direct-mode
+            # manifests (which pin source mtimes) miss on every fresh-tree
+            # build and ccache falls back to a preprocessor pass per file.
+            if ccache -p 2>/dev/null | grep -q 'depend_mode'; then
               export CCACHE_DEPEND=true
               echo "CCACHE_DEPEND=true" >> "$GITHUB_ENV"
             fi
