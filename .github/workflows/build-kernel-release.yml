@@ -18,6 +18,7 @@ on:
         type: choice
         options:
           - A14+15+16
+          - CANARY
           - A15+16
           - A14+15
           - A16
@@ -110,6 +111,7 @@ jobs:
         with:
           sparse-checkout: |
             configs/
+            .github/canary-models.txt
           sparse-checkout-cone-mode: false
 
       - name: 🔍 Generate build matrix
@@ -121,6 +123,10 @@ jobs:
           
           input="${{ github.event.inputs.op_model }}"
           ksu_options_raw='${{ github.event.inputs.ksu_options }}'
+          if [ "$input" = "CANARY" ] && [ "${{ inputs.make_release }}" = "true" ]; then
+            echo "::error::op_model=CANARY cannot be combined with make_release (canary builds every kernel version once and never releases). Re-dispatch with make_release=false."
+            exit 1
+          fi
           if ! ksu_options_normalized=$(echo "$ksu_options_raw" | jq -c 'map(if .type then .type |= ascii_upcase | if .hash == null then if .type == "KSUN" then .hash = "dev" elif .type == "KSU" then .hash = "main" else .hash end else . end else error("No type found") end)' 2>&1); then
             echo "::error::ksu_options validation failed: $ksu_options_normalized"
             exit 1
@@ -142,8 +148,36 @@ jobs:
           echo "]" >> matrix.json
           
           jq_filter="."
-          
+
           case "$input" in
+            CANARY)
+              echo "🌙 Canary mode: one representative per distinct FULL kernel version from .github/canary-models.txt"
+              python3 - <<'PYEOF'
+          import json, sys
+          entries = []
+          for line in open(".github/canary-models.txt"):
+              line = line.strip()
+              if not line or line.startswith("#"):
+                  continue
+              parts = line.split()
+              if len(parts) != 3:
+                  sys.exit(f"::error::Malformed canary entry (expected '<version> <model> <os>'): {line!r}")
+              entries.append(tuple(parts))
+          if not entries:
+              sys.exit("::error::No canary entries found in .github/canary-models.txt")
+          devices = json.load(open("matrix.json"))
+          selected = []
+          for version, model, osv in entries:
+              hits = [d for d in devices if d.get("model") == model and d.get("os_version") == osv]
+              if len(hits) != 1:
+                  sys.exit(f"::error::Canary entry {model} {osv} ({version}) matched {len(hits)} configs, expected exactly 1; update .github/canary-models.txt")
+              selected.append(hits[0])
+              print(f"  canary: {version} -> {model} ({osv})")
+          json.dump(selected, open("matrix.json", "w"), indent=2)
+          print(f"Canary representatives selected: {len(selected)}")
+          PYEOF
+              jq_filter="."
+              ;;
             A14+15+16)
               ;;
             A15+16)
@@ -1207,6 +1241,7 @@ jobs:
     if: |
       !cancelled() &&
       inputs.make_release == true &&
+      inputs.op_model != 'CANARY' &&
       needs.build.result == 'success' &&
       needs.set-op-model.result == 'success'
     env:

@@ -1,0 +1,51 @@
+# Nightly canary representatives: ONE config per distinct FULL kernel version.
+#
+# Columns: <full-kernel-version> <model> <os_version>
+#
+# Derived from the v2.4.0-r1 release notes (2026-11-09), which list the
+# resolved full version (e.g. android13-5.15.197) each tree actually built.
+# Release-notes model names lose their sublevel suffix, so each version
+# maps back to a current config here: pinned configs are preferred
+# (stable), otherwise the floating config that resolved to that version
+# in the release is used.
+#
+# Representative preference within a version (use the preferred family
+# whenever a config covers that version):
+#   android12-5.10.*  -> OP10Pro family
+#   android13-5.15.*  -> OP11 family
+#   android15-6.6.*   -> OP13 family (incl. OP13S/OP13T/CPH/PJZ, excl. OP13r)
+# Fallback: pinned config first, then alphabetical.
+#
+# When a NEW kernel version appears (new pinned config or a floating
+# tree moving to a new sublevel), add/update an entry here or the nightly
+# canary will silently stop covering it. Entries must match exactly one
+# config in configs/<os>/*.json; the build workflow fails loudly if not.
+#
+android12-5.10.168 OP-ACE A14
+android12-5.10.198 OP-NORD-3 A14
+android12-5.10.209 OP10pro-5.10.209 A15
+android12-5.10.226 OP10pro A15
+android12-5.10.236 OP10pro A16
+android13-5.15.123 OP11 A14
+android13-5.15.149 OP11-5.15.149 A15
+android13-5.15.167 OP11-5.15.167 A16
+android13-5.15.180 OP11-5.15.180 A16
+android13-5.15.197 OP11 A16
+android14-6.1.57 OP12 A14
+android14-6.1.75 OP-ACE-3-PRO-6.1.75 A15
+android14-6.1.115 OP-ACE-5-RACE A15
+android14-6.1.118 OP-ACE-3-PRO-6.1.118 A16
+android14-6.1.128 OP-PAD-3-MT6897 A15
+android14-6.1.134 OP-ACE-5-RACE-6.1.134 A16
+android14-6.1.141 OP-NORD-4-6.1.141 A16
+android14-6.1.157 OP-ACE-5-RACE A16
+android15-6.6.30 OP13-6.6.30 A15
+android15-6.6.50 OP-ACE-5-ULTRA-6.6.50 A15
+android15-6.6.56 OP13-CPH-6.6.56 A15
+android15-6.6.57 OP-PAD-2-PRO A15
+android15-6.6.66 OP13-PJZ A15
+android15-6.6.89 OP13-6.6.89 A16
+android15-6.6.118 OP13 A16
+android16-6.12.23 OP15-6.12.23 A16
+android16-6.12.38 OP-ACE-6T A16
+android16-6.12.58 OP-ACE-6-ULTRA A16

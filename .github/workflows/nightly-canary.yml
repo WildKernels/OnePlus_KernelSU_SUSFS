@@ -1,0 +1,41 @@
+name: Nightly canary (one build per kernel version)
+
+# Dispatches build-kernel-release.yml with op_model=CANARY: one
+# representative device per distinct FULL kernel version (see
+# .github/canary-models.txt), no release. Scheduled runs use
+# workflow_dispatch (an event type exempt from GitHub's GITHUB_TOKEN
+# anti-recursion rule), so all dispatch input defaults/normalisation
+# in the build workflow apply unchanged.
+
+on:
+  schedule:
+    # 18:23 UTC = 23:53 IST, daily. Odd minute avoids top-of-hour congestion.
+    - cron: '23 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  dispatch-canary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: 🚀 Trigger canary build on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh workflow run build-kernel-release.yml \
+            --repo "${{ github.repository }}" \
+            --ref main \
+            -f make_release=false \
+            -f op_model=CANARY \
+            -f ksu_options='[{"type":"ksun","hash":"dev"}]' \
+            -f optimize_level=O2 \
+            -f mlgo=true \
+            -f clean_build=false \
+            -f debug=false \
+            -f mirror_toolchains=false
+          echo "🌙 Nightly canary dispatched (one build per distinct kernel version, no release)."
+          echo "Track it under Actions -> Build and Release OnePlus Kernels (canary run on main)."
