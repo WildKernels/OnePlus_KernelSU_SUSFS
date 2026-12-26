@@ -162,6 +162,29 @@ runs:
           }
           
           UPLOAD_OK=true
+          
+          # Track assets uploaded by this run so a cancelled/failed save
+          # never leaves a half-written set in the bucket (the OP10t
+          # lone-.partab orphan came from a cancelled save). Split parts
+          # upload in REVERSE order (.partaa LAST, the commit point):
+          # restore skips sets without .partaa, so even a hard-killed
+          # save cannot leave a complete-looking partial set. The trap
+          # additionally removes this run's uploads on failure/cancel
+          # (best-effort; aa-last is the hard guarantee).
+          UPLOADED_ASSETS=()
+          UPLOAD_COMPLETE=false
+          cleanup_partial_upload() {
+            trap - EXIT INT TERM
+            if [ "$UPLOAD_COMPLETE" != "true" ] && [ "${#UPLOADED_ASSETS[@]}" -gt 0 ]; then
+              echo "::warning::Removing partially uploaded cache assets: ${UPLOADED_ASSETS[*]}"
+              for asset in "${UPLOADED_ASSETS[@]}"; do
+                gh release delete-asset "$TAG_NAME" "$asset" --repo "$TARGET_REPO" -y >/dev/null 2>&1 || true
+              done
+            fi
+          }
+          trap cleanup_partial_upload EXIT
+          trap 'cleanup_partial_upload; exit 130' INT
+          trap 'cleanup_partial_upload; exit 143' TERM
           if [ "$FILE_SIZE" -gt "$MAX_SIZE" ]; then
             echo "⚠ File > 2GB. Splitting..."
             split -b 1500M -a 2 "$FILENAME" "${FILENAME}.part"
@@ -169,30 +192,15 @@ runs:
             NEW_PARTS=(${FILENAME}.part*)
             NEW_PARTS_COUNT=${#NEW_PARTS[@]}
             
-            if echo "$ALL_ASSETS" | grep -xF "${FILENAME}" >/dev/null 2>&1; then
-              echo "Removing old single asset to make way for split parts: ${FILENAME}"
-              gh release delete-asset "$TAG_NAME" "${FILENAME}" --repo "$TARGET_REPO" -y || true
-            fi
-            
-            OLD_PARTS=$(echo "$ALL_ASSETS" | grep -F "${FILENAME}.part" || echo "")
-            
-            if [ -n "$OLD_PARTS" ]; then
-              OLD_PARTS_COUNT=$(echo "$OLD_PARTS" | wc -l)
-            else
-              OLD_PARTS_COUNT=0
-            fi
-            
-            if [ "$OLD_PARTS_COUNT" -gt "$NEW_PARTS_COUNT" ]; then
-              echo "Old build had $OLD_PARTS_COUNT parts, new has $NEW_PARTS_COUNT. Cleaning up excess parts..."
-              EXT_PARTS=$(echo "$OLD_PARTS" | awk -v skip="$NEW_PARTS_COUNT" 'NR>skip')
-              for asset in $EXT_PARTS; do
-                echo "Removing leftover trailing part: $asset"
-                gh release delete-asset "$TAG_NAME" "$asset" --repo "$TARGET_REPO" -y || true
-              done
-            fi
-            
-            for part in "${FILENAME}".part*; do
+            # Upload in reverse order (.partaa last = commit point, see
+            # trap note above). Old single/excess parts are deleted only
+            # AFTER a successful upload, so a failed save keeps the
+            # previous good cache as fallback.
+            PART_FILES=("${FILENAME}".part*)
+            for ((pi=${#PART_FILES[@]}-1; pi>=0; pi--)); do
+              part="${PART_FILES[pi]}"
               echo "Uploading $part..."
+              UPLOADED_ASSETS+=("$part")
               if ! upload_with_retry "$part"; then
                 echo "::warning::Failed to upload part $part after multiple attempts; skipping cache save (build unaffected)."
                 UPLOAD_OK=false
@@ -202,25 +210,54 @@ runs:
             done
             rm -f "${FILENAME}".part*
             rm -rf "$FILENAME"
-          else
-            OLD_PARTS=$(echo "$ALL_ASSETS" | grep -F "${FILENAME}.part" || echo "")
-            if [ -n "$OLD_PARTS" ]; then
-              echo "New build shrunk to single file. Cleaning up old split parts for ${FILENAME}..."
-              while read -r asset; do
-                [ -z "$asset" ] && continue
-                echo "Removing ghost split part: $asset"
-                gh release delete-asset "$TAG_NAME" "$asset" --repo "$TARGET_REPO" -y || true
-              done <<< "$OLD_PARTS"
-            fi
             
+            if [ "$UPLOAD_OK" = "true" ]; then
+              if echo "$ALL_ASSETS" | grep -xF "${FILENAME}" >/dev/null 2>&1; then
+                echo "Removing old single asset to make way for split parts: ${FILENAME}"
+                gh release delete-asset "$TAG_NAME" "${FILENAME}" --repo "$TARGET_REPO" -y || true
+              fi
+              
+              OLD_PARTS=$(echo "$ALL_ASSETS" | grep -F "${FILENAME}.part" || echo "")
+              if [ -n "$OLD_PARTS" ]; then
+                OLD_PARTS_COUNT=$(echo "$OLD_PARTS" | wc -l)
+              else
+                OLD_PARTS_COUNT=0
+              fi
+              if [ "$OLD_PARTS_COUNT" -gt "$NEW_PARTS_COUNT" ]; then
+                echo "Old build had $OLD_PARTS_COUNT parts, new has $NEW_PARTS_COUNT. Cleaning up excess parts..."
+                EXT_PARTS=$(echo "$OLD_PARTS" | awk -v skip="$NEW_PARTS_COUNT" 'NR>skip')
+                for asset in $EXT_PARTS; do
+                  echo "Removing leftover trailing part: $asset"
+                  gh release delete-asset "$TAG_NAME" "$asset" --repo "$TARGET_REPO" -y || true
+                done
+              fi
+            fi
+          else
             echo "Uploading $FILENAME..."
+            UPLOADED_ASSETS+=("$FILENAME")
             if upload_with_retry "$FILENAME"; then
               rm -f "$FILENAME"
+              # Delete old split parts only now that the single upload
+              # succeeded; on failure they remain as fallback and the
+              # trap removes the partial single asset.
+              OLD_PARTS=$(echo "$ALL_ASSETS" | grep -F "${FILENAME}.part" || echo "")
+              if [ -n "$OLD_PARTS" ]; then
+                echo "New build shrunk to single file. Cleaning up old split parts for ${FILENAME}..."
+                while read -r asset; do
+                  [ -z "$asset" ] && continue
+                  echo "Removing ghost split part: $asset"
+                  gh release delete-asset "$TAG_NAME" "$asset" --repo "$TARGET_REPO" -y || true
+                done <<< "$OLD_PARTS"
+              fi
             else
               echo "::warning::Failed to upload $FILENAME after multiple attempts; skipping cache save (build unaffected)."
               UPLOAD_OK=false
               rm -f "$FILENAME"
             fi
+          fi
+          
+          if [ "$UPLOAD_OK" = "true" ]; then
+            UPLOAD_COMPLETE=true
           fi
           
           if [ "$UPLOAD_OK" = "true" ] && [ "${{ inputs.delete_after_upload }}" = "true" ]; then
