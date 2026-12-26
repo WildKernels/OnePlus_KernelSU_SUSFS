@@ -1042,8 +1042,13 @@ runs:
         fi
         
         KSU_VERSION=$(expr $COMMITS_COUNT "+" $BASE_VERSION)
-        sed -i "s/DKSU_VERSION=11998/DKSU_VERSION=${KSU_VERSION}/" Makefile
-        grep -qF "DKSU_VERSION=${KSU_VERSION}" Makefile || { echo "::error::KSUN DKSU_VERSION sed did not apply"; exit 1; }
+        if grep -qE '^DKSU_VERSION=' Makefile; then
+          sed -i -E "s/^DKSU_VERSION=[^[:space:]]+/DKSU_VERSION=${KSU_VERSION}/" Makefile
+          grep -qF "DKSU_VERSION=${KSU_VERSION}" Makefile || { echo "::error::KSUN DKSU_VERSION sed did not apply"; exit 1; }
+        else
+          printf '\n# Wild: inject computed KSU_VERSION (override in-tree computation)\nKSU_VERSION := %s\nKSU_VERSION_FALLBACK := %s\n' "$KSU_VERSION" "$KSU_VERSION" >> Kbuild
+          grep -qF "KSU_VERSION := ${KSU_VERSION}" Kbuild && grep -qF "KSU_VERSION_FALLBACK := ${KSU_VERSION}" Kbuild || { echo "::error::KSUN Kbuild version injection did not apply"; exit 1; }
+        fi
         
         if [ -f ksu.c ]; then
           sed -i 's/#if defined(CONFIG_STACKPROTECTOR) && (defined(CONFIG_ARM64) && !defined(CONFIG_STACKPROTECTOR_PER_TASK))/#if 0/' ksu.c
@@ -1123,8 +1128,14 @@ runs:
         cd KernelSU/kernel
         BASE_VERSION=30000
         KSU_VERSION=$(expr $(/usr/bin/git rev-list --count HEAD) "+" $BASE_VERSION)
-        sed -i "s/DKSU_VERSION=16/DKSU_VERSION=${KSU_VERSION}/" Makefile
-        grep -qF "DKSU_VERSION=${KSU_VERSION}" Makefile || { echo "::error::KSU DKSU_VERSION sed did not apply"; exit 1; }
+        if grep -qE '^DKSU_VERSION=' Makefile; then
+          sed -i -E "s/^DKSU_VERSION=[^[:space:]]+/DKSU_VERSION=${KSU_VERSION}/" Makefile
+          grep -qF "DKSU_VERSION=${KSU_VERSION}" Makefile || { echo "::error::KSU DKSU_VERSION sed did not apply"; exit 1; }
+        else
+          printf '\n# Wild: inject computed KSU_VERSION (override in-tree computation)\nKSU_VERSION := %s\n' "$KSU_VERSION" >> Kbuild
+          sed -i "s/-DKSU_VERSION=16/-DKSU_VERSION=${KSU_VERSION}/" Kbuild
+          grep -qF "KSU_VERSION := ${KSU_VERSION}" Kbuild && grep -qF -- "-DKSU_VERSION=${KSU_VERSION}" Kbuild || { echo "::error::KSU Kbuild version injection did not apply"; exit 1; }
+        fi
         
         if [ -f ksu.c ]; then
           sed -i 's/#if defined(CONFIG_STACKPROTECTOR) && (defined(CONFIG_ARM64) && !defined(CONFIG_STACKPROTECTOR_PER_TASK))/#if 0/' ksu.c
