@@ -1078,15 +1078,16 @@ jobs:
               "CCACHE_BASEDIR=${GITHUB_WORKSPACE}"
               "CCACHE_NOHASHDIR=true"
               "CCACHE_IGNOREOPTIONS=--sysroot*"
-              "CCACHE_COMPRESSION=true"
-              "CCACHE_COMPRESSION_LEVEL=3"
+              # ECS fork env names per its manual: CCACHE_COMPRESSLEVEL / CCACHE_FILECLONE
+              "CCACHE_COMPRESS=true"
+              "CCACHE_COMPRESSLEVEL=3"
               "CCACHE_DIRECT=true"
-              "CCACHE_FILE_CLONE=true"
-              "CCACHE_INODE_CACHE=true"
+              "CCACHE_FILECLONE=true"
+              "CCACHE_INODECACHE=true"
               "CCACHE_IS_KERNEL_COMPILING=true"
               "CCACHE_UMASK=002"
               "CCACHE_LOGFILE=${CCACHE_LOG}"
-              "CCACHE_SLOPPINESS=file_macro,time_macros,include_file_mtime,include_file_ctime,pch_defines,system_headers,locale"
+              "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,pch_defines,system_headers,locale"
             )
             
             for setting in "${SETTINGS[@]}"; do
