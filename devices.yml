@@ -38,6 +38,7 @@ defaults:
   ntsync: true
   sdp900ma: true
   usbadb_gate: true
+  adios: true
   uname: OP-WILD
   blacklist_profile: common
 kmi_defaults:
@@ -106,6 +107,7 @@ devices:
   os_version: A14
   overrides:
     disk_cleanup: true
+    adios: false
 - model: OP-ACE-RACE
   soc: dimensity8000
   branch: wild/mt6895
@@ -145,6 +147,7 @@ devices:
   os_version: A14
   overrides:
     disk_cleanup: true
+    adios: false
 - model: OP10pro
   soc: waipio
   branch: wild/sm8450
@@ -189,6 +192,7 @@ devices:
   os_version: A14
   overrides:
     disk_cleanup: true
+    adios: false
 - model: OP-ACE
   soc: dimensity8000
   branch: wild/mt6895
@@ -268,6 +272,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-ACE-3V
   soc: pineapple
   branch: wild/sm7675
@@ -282,6 +288,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-ACE-5
   soc: pineapple
   branch: wild/sm8650
@@ -296,6 +304,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-ACE-5-PRO
   soc: sun
   branch: wild/sm8750
@@ -396,6 +406,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-NORD-4-CE
   soc: crow
   branch: wild/sm7550
@@ -438,6 +450,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-NORD-N30-SE
   soc: dimensity700
   branch: wild/mt6833
@@ -490,6 +504,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-PAD-3-MT6897
   soc: dimensity_83xx
   branch: wild/mt6897
@@ -504,6 +520,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-PAD-3-SM8750
   soc: sun
   branch: wild/sm8750
@@ -555,6 +573,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP10pro
   soc: waipio
   branch: wild/sm8450
@@ -639,6 +659,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP12r
   soc: kalama
   branch: wild/sm8550
@@ -716,6 +738,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-ACE-2
   soc: waipio
   branch: wild/sm8475
