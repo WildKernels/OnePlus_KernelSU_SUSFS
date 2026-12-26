@@ -1043,6 +1043,7 @@ runs:
         
         KSU_VERSION=$(expr $COMMITS_COUNT "+" $BASE_VERSION)
         sed -i "s/DKSU_VERSION=11998/DKSU_VERSION=${KSU_VERSION}/" Makefile
+        grep -qF "DKSU_VERSION=${KSU_VERSION}" Makefile || { echo "::error::KSUN DKSU_VERSION sed did not apply"; exit 1; }
         
         if [ -f ksu.c ]; then
           sed -i 's/#if defined(CONFIG_STACKPROTECTOR) && (defined(CONFIG_ARM64) && !defined(CONFIG_STACKPROTECTOR_PER_TASK))/#if 0/' ksu.c
@@ -1052,6 +1053,7 @@ runs:
           sed -i 's|ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include|ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include -I$(KSU_KERNEL_DIR)/include/uapi|' Kbuild
           sed -i 's|$(src)|$(abspath $(src))|' Kbuild
           sed -i 's|$(srctree)/$(src)|$(abspath $(srctree)/$(src))|' Kbuild
+          grep -qF -- '-I$(KSU_KERNEL_DIR)/include/uapi' Kbuild && grep -qF '$(abspath $(src))' Kbuild || { echo "::error::KSUN Kbuild include seds did not apply (upstream Kbuild changed?)"; exit 1; }
         fi
         
         if [ "$KSU_VERSION" -lt 12884 ]; then
@@ -1122,6 +1124,7 @@ runs:
         BASE_VERSION=30000
         KSU_VERSION=$(expr $(/usr/bin/git rev-list --count HEAD) "+" $BASE_VERSION)
         sed -i "s/DKSU_VERSION=16/DKSU_VERSION=${KSU_VERSION}/" Makefile
+        grep -qF "DKSU_VERSION=${KSU_VERSION}" Makefile || { echo "::error::KSU DKSU_VERSION sed did not apply"; exit 1; }
         
         if [ -f ksu.c ]; then
           sed -i 's/#if defined(CONFIG_STACKPROTECTOR) && (defined(CONFIG_ARM64) && !defined(CONFIG_STACKPROTECTOR_PER_TASK))/#if 0/' ksu.c
@@ -1131,6 +1134,7 @@ runs:
           sed -i 's|ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include|ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include -I$(KSU_KERNEL_DIR)/include/uapi|' Kbuild
           sed -i 's|$(src)|$(abspath $(src))|' Kbuild
           sed -i 's|$(srctree)/$(src)|$(abspath $(srctree)/$(src))|' Kbuild
+          grep -qF -- '-I$(KSU_KERNEL_DIR)/include/uapi' Kbuild && grep -qF '$(abspath $(src))' Kbuild || { echo "::error::KSU Kbuild include seds did not apply (upstream Kbuild changed?)"; exit 1; }
         fi
         
         echo "NEED_HOOKS=false" >> $GITHUB_ENV
@@ -1428,6 +1432,7 @@ runs:
         fi
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e BBG
         sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' common/security/Kconfig
+        grep -q "baseband_guard" common/security/Kconfig || { echo "::error::BBG LSM sed did not apply"; exit 1; }
         
         case "$OP_BRANCH" in
           wild/sm8850|wild/sm8845)
@@ -2577,6 +2582,7 @@ runs:
         cd "$AK3_FOLDER"
         
         sed -i 's/do.check_boot_version=.*/do.check_boot_version=1/' anykernel.sh
+        grep -q "^do.check_boot_version=1" anykernel.sh || { echo "::error::check_boot_version sed did not apply"; exit 1; }
         
         case "$OP_BRANCH" in
           wild/sm8850|wild/sm8845)
