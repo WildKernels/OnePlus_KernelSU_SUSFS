@@ -172,6 +172,7 @@ runs:
         ntsync="$OP_NTSYNC"
         sdp900ma="$OP_SDP900MA"
         usbadb_gate="$OP_USBADB_GATE"
+        adios="$OP_ADIOS"
         blacklist_modules="$OP_BLACKLIST_MODULES"
         optimize='${{ inputs.optimize_level }}'
         mlgo='${{ inputs.mlgo }}'
@@ -336,6 +337,12 @@ runs:
           errors+=("Input 'usbadb_gate' cannot be empty")
         elif [[ "$usbadb_gate" != "true" && "$usbadb_gate" != "false" ]]; then
           errors+=("Input 'usbadb_gate' contains invalid characters. Allowed: 'true' or 'false'. Got: '$usbadb_gate'")
+        fi
+
+        if [[ -z "$adios" ]]; then
+          errors+=("Input 'adios' cannot be empty")
+        elif [[ "$adios" != "true" && "$adios" != "false" ]]; then
+          errors+=("Input 'adios' contains invalid characters. Allowed: 'true' or 'false'. Got: '$adios'")
         fi
         
         case "$optimize" in
@@ -1965,6 +1972,73 @@ runs:
         echo "✅ Droidspaces Support applied"
         echo "::endgroup::"
 
+    - name: Add ADIOS I/O Scheduler
+      if: ${{ env.OP_ADIOS == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Add ADIOS I/O Scheduler"
+        cd "$COMMON_KERNEL_FOLDER"
+
+        ADIOS_FOLDER="$KERNEL_PATCHES_FOLDER/common/adios"
+        PATCH_FILE=""
+
+        case "$KERNEL_VER" in
+          "6.18")
+            PATCH_FILE="$ADIOS_FOLDER/adios_ioscheduler_6.18.patch"
+            ;;
+          "6.12")
+            PATCH_FILE="$ADIOS_FOLDER/adios_ioscheduler_6.12.patch"
+            ;;
+          "6.6")
+            PATCH_FILE="$ADIOS_FOLDER/adios_ioscheduler_6.6.patch"
+            ;;
+          "5.15")
+            PATCH_FILE="$ADIOS_FOLDER/adios_ioscheduler_5.15.patch"
+            ;;
+          "5.10")
+            PATCH_FILE="$ADIOS_FOLDER/adios_ioscheduler_5.10.patch"
+            ;;
+          "6.1")
+            if [ "$TKERNEL_VER" = "6.1.115" ] \
+              && { [[ "$OP_BRANCH" == *mt* ]] || [[ "$OP_SOC" == *dimensity* ]] \
+                || [[ "$OP_SOC" == *mediatek* ]] || [[ "$OP_SOC" == *mt* ]]; }; then
+              PATCH_FILE="$ADIOS_FOLDER/adios_ioscheduler_6.1_mt6989.patch"
+            elif [ "$TKERNEL_VER" = "6.1.57" ] || [ "$TKERNEL_VER" = "6.1.75" ]; then
+              echo "::error::ADIOS has no patch for $TKERNEL_VER"
+              echo "::endgroup::"
+              exit 1
+            else
+              PATCH_FILE="$ADIOS_FOLDER/adios_ioscheduler_6.1.patch"
+            fi
+            ;;
+          *)
+            echo "::error::ADIOS not configured for kernel $KERNEL_VER (supported: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18)"
+            echo "::endgroup::"
+            exit 1
+            ;;
+        esac
+
+        if [ ! -f "$PATCH_FILE" ]; then
+          echo "::error::ADIOS patch not found: $PATCH_FILE"
+          find "$ADIOS_FOLDER" -maxdepth 2 -type f -iname "*adios*" -print || true
+          exit 1
+        fi
+
+        if [ -f "block/adios.c" ]; then
+          echo "ADIOS source already exists. Skipping patch."
+        else
+          echo "Applying $(basename "$PATCH_FILE")"
+          patch -p1 --ignore-whitespace -F 3 < "$PATCH_FILE" \
+            || { echo "::error::ADIOS patch did not apply"; exit 1; }
+        fi
+
+        "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e MQ_IOSCHED_ADIOS
+        "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e MQ_IOSCHED_DEFAULT_ADIOS
+
+        echo "✅ ADIOS I/O Scheduler applied"
+        echo "::endgroup::"
+
     - name: Add Build based configs
       shell: bash
       run: |
@@ -2683,6 +2757,7 @@ runs:
           echo "Droidspaces: ${{ env.OP_DS }}"
           echo "Faster SDP Charging Support: ${{ env.OP_SDP900MA }}"
           echo "USB based ADB gating support: ${{ env.OP_USBADB_GATE }}"
+          echo "ADIOS I/O Scheduler: ${{ env.OP_ADIOS }}"
           echo ""
           echo "Image SHA256: ${{ steps.collect_stats.outputs.image_sha256 }}"
           echo "AnyKernel3 ZIP SHA256: ${{ steps.create_zip.outputs.zip_sha256 }}"
@@ -2752,6 +2827,7 @@ runs:
           echo "| **Droidspaces** | ${{ env.OP_DS }} |"
           echo "| **Faster SDP Charging Support** | ${{ env.OP_SDP900MA }} |"
           echo "| **USB based ADB gating support** | ${{ env.OP_USBADB_GATE }} |"
+          echo "| **ADIOS I/O Scheduler** | ${{ env.OP_ADIOS }} |"
           
           echo ""
           echo "### 📊 Build Metrics"
