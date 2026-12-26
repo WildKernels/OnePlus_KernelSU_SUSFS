@@ -77,7 +77,7 @@ runs:
             [ -z "$KEY" ] && continue
             echo "::group:: Searching Prefix: $KEY"
             
-            MATCH=$(echo "$ALL_ASSETS" | grep "^cache-$KEY" | sort -r | head -n 1 || true)
+            MATCH=$(echo "$ALL_ASSETS" | grep "^cache-$KEY" | sort -Vr | head -n 1 || true)
             
             if [ -z "$MATCH" ]; then
                 echo "Not found."
