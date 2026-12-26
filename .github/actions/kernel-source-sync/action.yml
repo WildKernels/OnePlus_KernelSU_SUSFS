@@ -45,6 +45,7 @@ runs:
         import time
         import glob
         import random
+        import threading
         from concurrent.futures import ThreadPoolExecutor
         import requests
         
@@ -59,7 +60,9 @@ runs:
             "AnyKernel3": "AnyKernel3"
         }
         DEBUG = os.environ.get("DEBUG", "false").lower() == "true"
-        aria_quiet_flags = "--quiet --summary-interval=0" if not DEBUG else ""
+        # Multi-part toolchains are multi-GB and stage in /dev/shm; never stage two at once
+        PARTS_DOWNLOAD_SEMAPHORE = threading.Semaphore(1)
+        aria_quiet_flags = "--console-log-level=error --summary-interval=0" if not DEBUG else ""
         
         curl_headers = (
             "-H 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' "
@@ -85,6 +88,7 @@ runs:
             MAX_ATTEMPTS = 3
             for attempt in range(1, MAX_ATTEMPTS + 1):
                 shm_workspace = f"/dev/shm/sync_{hash(name) % 1000000}"
+                parts_lock_held = False
                 if os.path.exists(shm_workspace):
                     shutil.rmtree(shm_workspace, ignore_errors=True)
                 os.makedirs(shm_workspace, exist_ok=True)
@@ -136,6 +140,8 @@ runs:
                                     f"--input-file={input_file_path}"
                                 )
                                 
+                                PARTS_DOWNLOAD_SEMAPHORE.acquire()
+                                parts_lock_held = True
                                 subprocess.run(aria_bulk_cmd, shell=True, check=True, capture_output=not DEBUG, timeout=2700)
                                 os.remove(input_file_path)
                                 found_in_cache = True
@@ -180,6 +186,8 @@ runs:
                     if attempt < MAX_ATTEMPTS:
                         time.sleep(random.uniform(2, 6) * attempt)
                 finally:
+                    if parts_lock_held:
+                        PARTS_DOWNLOAD_SEMAPHORE.release()
                     if os.path.exists(shm_workspace):
                         shutil.rmtree(shm_workspace, ignore_errors=True)
             return False
