@@ -1,13 +1,19 @@
 name: PR validation
 
-# PR checks, each gated to the paths it cares about via the `changes` job.
-# devices.yml is the source of truth for configs/*.json — the devices-check
-# job fails when committed JSONs drift from what devices.yml generates.
-# (Path-gated jobs report as "skipped" on unrelated PRs, which branch
-# protection treats as passing — unlike a paths-filtered trigger.)
+# Validation checks on PRs and on pushes to any branch (so direct-to-branch
+# commits are covered too, not just PRs).
+# - devices.yml is the source of truth for configs/*.json — the devices-check
+#   job fails when committed JSONs drift from what devices.yml generates.
+#   It is path-gated via the `changes` job (non-PR events run it always).
+#   (Path-gated jobs report as "skipped" on unrelated PRs, which branch
+#   protection treats as passing — unlike a paths-filtered trigger.)
+# - syntax-check is ungated: YAML parse + Python compile of everything.
 
 on:
   pull_request:
+  push:
+    branches:
+      - '**'
   workflow_dispatch:
 
 permissions:
@@ -32,7 +38,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "devices=true" >> "$GITHUB_OUTPUT"
-            echo "Manual dispatch: running all checks."
+            echo "Non-PR event (${{ github.event_name }}): running all checks."
             exit 0
           fi
           files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")
@@ -64,3 +70,24 @@ jobs:
 
       - name: Verify configs match devices.yml
         run: python3 scripts/generate_devices.py --check
+
+  syntax-check:
+    name: Syntax checks (YAML + Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet pyyaml
+      - name: Parse all workflow/action YAML
+        run: |
+          python3 - <<'PYEOF'
+          import glob, yaml
+          files = sorted(glob.glob('.github/**/*.yml', recursive=True) + glob.glob('.github/**/*.yaml', recursive=True) + ['devices.yml'])
+          for f in files:
+              yaml.safe_load(open(f))
+              print(f'YAML OK: {f}')
+          PYEOF
+      - name: Compile all Python scripts
+        run: python3 -m compileall -q scripts
