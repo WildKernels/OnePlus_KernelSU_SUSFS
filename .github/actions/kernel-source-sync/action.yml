@@ -46,6 +46,7 @@ runs:
         import glob
         import random
         import threading
+        import tempfile
         from concurrent.futures import ThreadPoolExecutor
         import requests
         
@@ -87,11 +88,11 @@ runs:
             start_time = time.time()
             MAX_ATTEMPTS = 3
             for attempt in range(1, MAX_ATTEMPTS + 1):
-                shm_workspace = f"/dev/shm/sync_{hash(name) % 1000000}"
+                # mkdtemp guarantees a unique staging dir per attempt; the old
+                # hash(name) % 1000000 naming could collide between two parallel
+                # tasks, whose rmtree/cleanup would delete each other's files.
+                shm_workspace = tempfile.mkdtemp(prefix="sync-", dir="/dev/shm")
                 parts_lock_held = False
-                if os.path.exists(shm_workspace):
-                    shutil.rmtree(shm_workspace, ignore_errors=True)
-                os.makedirs(shm_workspace, exist_ok=True)
                 
                 print(f"Syncing: {name} -> {path}")
                 print(f"  [PENDING] {name}")
@@ -147,9 +148,7 @@ runs:
                                 found_in_cache = True
                             
                         if not found_in_cache:
-                            print(f"::error::[FATAL ERROR] Toolchain {base_filename} NOT FOUND in GitHub Release cache!")
-                            print(f"::error::[FATAL ERROR] Please Run Mirror Toolchain Workflow or select sync toolchain during build!!!")
-                            return False
+                            print(f"::warning::Toolchain {base_filename} not in toolchain-cache bucket; falling back to direct upstream download (run mirror-toolchains to re-populate the cache)")
                     
                     if found_in_cache:
                         parts = sorted(glob.glob(os.path.join(shm_workspace, f"*.part*")))
@@ -164,6 +163,12 @@ runs:
                         if "git.codelinaro.org" in url:
                             req_headers += "--header='Referer: https://git.codelinaro.org/' "
                         
+                        if label:
+                            # Direct toolchain archives can be multi-GB and stage in
+                            # /dev/shm; serialize like cache-parts downloads so parallel
+                            # legs cannot exhaust it (finally: releases the semaphore).
+                            PARTS_DOWNLOAD_SEMAPHORE.acquire()
+                            parts_lock_held = True
                         aria_cmd = f"aria2c -x1 -s1 --allow-overwrite=true --retry-wait=3 --max-tries=10 -d {shm_workspace} -o {direct_file} {aria_quiet_flags} {req_headers} '{url}'"
                         if DEBUG: print(f"  [DIRECT] Fetching: {url}")
                         subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG, timeout=2700)
