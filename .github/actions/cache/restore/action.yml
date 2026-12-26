@@ -31,6 +31,7 @@ runs:
       shell: bash
       env:
         TARGET_REPO: "${{ github.repository }}"
+        GH_TOKEN: ${{ github.token }}
       run: |
         # Detect and Download Cache
         if [ "${{ inputs.debug }}" = "true" ]; then set -x; fi
@@ -97,6 +98,34 @@ runs:
             
             echo "::group:: Downloading Cache"
             
+            # Best-effort cleanup of a provably incomplete split set (e.g. .partaa
+            # missing): delete its orphan parts from the bucket so they are not
+            # matched again. The >1h age guard avoids touching parts written by
+            # a save still in progress in a parallel run. Never fails restore.
+            cleanup_incomplete_split() {
+              local prefix="$1.part" tmp cutoff
+              [ -n "${GH_TOKEN:-}" ] || return 0
+              command -v gh >/dev/null 2>&1 || return 0
+              command -v jq >/dev/null 2>&1 || return 0
+              tmp=$(mktemp 2>/dev/null) || return 0
+              cutoff=$(( $(date +%s) - 3600 ))
+              local release_id=
+              release_id=$(gh api "repos/$TARGET_REPO/releases/tags/$TAG_NAME" --jq '.id' 2>/dev/null) || true
+              if [ -z "$release_id" ] || [ "$release_id" = "null" ]; then
+                echo "::warning::Incomplete-cache cleanup: release lookup failed; leaving orphan parts in bucket."
+              elif gh api "repos/$TARGET_REPO/releases/$release_id/assets" --paginate >"$tmp" 2>/dev/null; then
+                jq -r --arg p "$prefix" --argjson c "$cutoff" '.[] | select(.name | startswith($p)) | select((.created_at | fromdateiso8601) < $c) | .name' "$tmp" 2>/dev/null | while read -r asset; do
+                  [ -n "$asset" ] || continue
+                  echo "::warning::Deleting incomplete split-cache orphan $asset"
+                  gh release delete-asset "$TAG_NAME" "$asset" -y --repo "$TARGET_REPO" >/dev/null 2>&1 || true
+                done || true
+              else
+                echo "::warning::Incomplete-cache cleanup: asset listing failed; leaving orphan parts in bucket."
+              fi
+              rm -f "$tmp"
+              return 0
+            }
+            
             download_asset() {
               local filename="$1"
               local url="$2"
@@ -118,6 +147,12 @@ runs:
             }
             
             if [ "$IS_SPLIT" = "true" ]; then
+              if ! echo "$ALL_ASSETS" | grep -qxF "${BASE_FILENAME}${EXT}.partaa"; then
+                echo "::warning::Split cache $BASE_FILENAME$EXT is incomplete in bucket (missing .partaa); skipping this cache entry."
+                cleanup_incomplete_split "$BASE_FILENAME$EXT" || true
+                FOUND=false
+                continue
+              fi
               for part in {a..z}{a..z}; do
                 PART_NAME="$BASE_FILENAME$EXT.part$part"
                 if echo "$ALL_ASSETS" | grep -q "^$PART_NAME$"; then
@@ -160,8 +195,11 @@ runs:
             
             extract_failed=false
             if [ "$IS_SPLIT" = "true" ]; then
-              PARTS=$(ls "$FINAL_ARCHIVE.part"* | sort | tr '\n' ' ')
-              if [ "$COMPRESSED" = "true" ]; then
+              PARTS=$(ls "$FINAL_ARCHIVE.part"* 2>/dev/null | sort | tr '\n' ' ') || true
+              if [ -z "$PARTS" ]; then
+                echo "::warning::No split parts found for $FINAL_ARCHIVE after download; skipping this cache entry."
+                extract_failed=true
+              elif [ "$COMPRESSED" = "true" ]; then
                 extract_cache "cat $PARTS | tar -I 'zstd -d -T0' -xvf - -C '$EXTRACT_DIR'" || extract_failed=true
               else
                 extract_cache "cat $PARTS | tar -xvf - -C '$EXTRACT_DIR'" || extract_failed=true
