@@ -455,6 +455,7 @@ runs:
         fi
         
         BRANCH_VALUE="${BRANCH_LINE#*=}"
+        BRANCH_VALUE=$(printf '%s' "$BRANCH_VALUE" | tr -d "\"'")
         ANDROID_VERSION="${BRANCH_VALUE%-*}"
         
         if [ -z "$ANDROID_VERSION" ]; then
@@ -797,6 +798,7 @@ runs:
             ["android14-6.1"]="gki-android14-6.1"
             ["android15-6.6"]="gki-android15-6.6"
             ["android16-6.12"]="gki-android16-6.12"
+            ["android17-6.18"]="gki-android17-6.18"
           )
           
           # Determine which SUSFS ref to use
@@ -1046,7 +1048,7 @@ runs:
           sed -i 's/#if defined(CONFIG_STACKPROTECTOR) && (defined(CONFIG_ARM64) && !defined(CONFIG_STACKPROTECTOR_PER_TASK))/#if 0/' ksu.c
         fi
         
-        if [[ "$KSU_VERSION" -gt 33095 ]] && [[ "${{ env.KERNEL_VER }}" == "6.12" ]]; then
+        if [[ "$KSU_VERSION" -gt 33095 ]] && [ "$(printf '%s\n' "6.12" "${{ env.KERNEL_VER }}" | sort -V | head -n1)" = "6.12" ]; then
           sed -i 's|ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include|ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include -I$(KSU_KERNEL_DIR)/include/uapi|' Kbuild
           sed -i 's|$(src)|$(abspath $(src))|' Kbuild
           sed -i 's|$(srctree)/$(src)|$(abspath $(srctree)/$(src))|' Kbuild
@@ -1125,7 +1127,7 @@ runs:
           sed -i 's/#if defined(CONFIG_STACKPROTECTOR) && (defined(CONFIG_ARM64) && !defined(CONFIG_STACKPROTECTOR_PER_TASK))/#if 0/' ksu.c
         fi
         
-        if [[ "$KSU_VERSION" -gt 32427 ]] && [[ "${{ env.KERNEL_VER }}" == "6.12" ]]; then
+        if [[ "$KSU_VERSION" -gt 32427 ]] && [ "$(printf '%s\n' "6.12" "${{ env.KERNEL_VER }}" | sort -V | head -n1)" = "6.12" ]; then
           sed -i 's|ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include|ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include -I$(KSU_KERNEL_DIR)/include/uapi|' Kbuild
           sed -i 's|$(src)|$(abspath $(src))|' Kbuild
           sed -i 's|$(srctree)/$(src)|$(abspath $(srctree)/$(src))|' Kbuild
@@ -1641,7 +1643,12 @@ runs:
         MIN_VERSION="5.16"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/optimized_mem_operations.patch"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/file_struct_8bytes_align.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_cache_pressure.patch"
+        if [ "$KERNEL_VERSION" = "6.18" ]; then
+          # 6.18 made sysctl_vfs_cache_pressure static (and dropped its EXPORT_SYMBOL_GPL), so the generic patch no longer matches; apply the same default change (100 -> 50) directly.
+          sed -i 's/^static int sysctl_vfs_cache_pressure __read_mostly = 100;/static int sysctl_vfs_cache_pressure __read_mostly = 50;/' fs/dcache.c
+        else
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_cache_pressure.patch"
+        fi
         
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/mem_opt_prefetch.patch"
         
@@ -1659,7 +1666,11 @@ runs:
         fi
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_gc_thread_sleep_time.patch"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/add_timeout_wakelocks_globally.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/f2fs_reduce_congestion.patch"
+        if [ "$KERNEL_VERSION" = "6.18" ]; then
+          echo "f2fs congestion timeout already upstream on 6.18 (DEFAULT_SCHEDULE_TIMEOUT=1), skipping f2fs_reduce_congestion patch"
+        else
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/f2fs_reduce_congestion.patch"
+        fi
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_freeze_timeout.patch"
         
         if [ "$(printf '%s\n' "$KERNEL_VERSION" "$MIN_VERSION" | sort -V | head -n1)" = "$KERNEL_VERSION" ]; then
@@ -1706,6 +1717,23 @@ runs:
         NTSYNC_FOLDER="$KERNEL_PATCHES_FOLDER/common/ntsync"
         GKI_KEY="${ANDROID_VER}-${KERNEL_VER}"
         BRANCH_SUFFIX=$(basename "$OP_BRANCH")
+
+        # android17-6.18 already ships ntsync upstream (driver, UAPI header
+        # and a non-BROKEN Kconfig entry), so no compat/base patches are
+        # needed: just enable the stock driver. Other KMIs keep the
+        # compat + base patch path below (android16-6.12 ships ntsync
+        # too, but marked BROKEN, so it is excluded by this check).
+        if [ "$GKI_KEY" = "android17-6.18" ] \
+           && [ -f drivers/misc/ntsync.c ] \
+           && [ -f include/uapi/linux/ntsync.h ] \
+           && [ -f drivers/misc/Kconfig ] \
+           && ! grep -A3 '^config NTSYNC$' drivers/misc/Kconfig | grep -q 'depends on BROKEN'; then
+          echo "✅ Upstream ntsync already present for ${GKI_KEY}; skipping compat/base patches"
+          "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e NTSYNC
+          echo "✅ NTSync enabled (upstream)"
+          echo "::endgroup::"
+          exit 0
+        fi
         
         NTSYNC_PATCH=""
         case "$OP_MODEL" in
@@ -2194,7 +2222,7 @@ runs:
         fi
         
         case "$OP_BRANCH" in
-          wild/sm8750|wild/sm8850|wild/sm8845)
+          wild/sm8750|wild/sm8850|wild/sm8845|wild/sm8975)
             KCFLAGS_EXTRA="-mcpu=oryon-1 ${KCFLAGS_EXTRA}"
             ;;
         esac
@@ -2348,14 +2376,16 @@ runs:
           fi
           # Vendor-generated android/abi_gki_aarch64.* describes this exact
           # vendor build -> CRC-changed vs full ref. Generic
-          # gki/aarch64/abi.stg is the AOSP GKI ABI: QCOM common trees
+          # gki/aarch64/abi.stg is the AOSP GKI ABI: some QCOM common trees
           # preserve those CRCs (full-ref check is clean there), but MTK
-          # BSP trees do not follow generic CRCs even in stock builds
-          # (OP-ACE-6-ULTRA/mt6993: 6316 changed vs full ref, 358 within
-          # base+oplus incl. module_layout) -> skip GKI CRC-changed for
-          # MTK generic refs; previous-release comparison remains.
+          # BSP trees and the sm8975/android17 tree do not follow generic
+          # CRCs (OP-ACE-6-ULTRA/mt6993: 6316 changed vs full ref, 358
+          # within base+oplus incl. module_layout; OP16/sm8975: 5775 vs
+          # full ref, 306 within base+oplus incl. module_layout, 0 missing)
+          # -> skip GKI CRC-changed for those generic refs;
+          # previous-release comparison remains.
           GKI_CHANGED_SCOPE="full"
-          if [[ "$GKI_REF" != */android/abi_gki_aarch64.* && "$OP_BRANCH" == wild/mt* ]]; then
+          if [[ "$GKI_REF" != */android/abi_gki_aarch64.* && ( "$OP_BRANCH" == wild/mt* || "$OP_BRANCH" == "wild/sm8975" ) ]]; then
             GKI_CHANGED_SCOPE="none"
           fi
           ARGS+=(--gki-changed-scope "$GKI_CHANGED_SCOPE")
