@@ -1727,6 +1727,22 @@ runs:
         echo "Patching use_unlikely_wrap_cpufreq.patch"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/use_unlikely_wrap_cpufreq.patch"
         
+        echo "Patching Sultan schedutil optimizations (schedutil_$KERNEL_VERSION)"
+        SCHEDUTIL_PATCH=""
+        for candidate in "$KERNEL_PATCHES_FOLDER/common/schedutil_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/schedutil_"$KERNEL_VERSION"_*.patch; do
+          [ -f "$candidate" ] || continue
+          if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
+            SCHEDUTIL_PATCH="$candidate"
+            break
+          fi
+        done
+        if [ -z "$SCHEDUTIL_PATCH" ]; then
+          echo "::error::No Sultan schedutil patch applies to $KERNEL_VERSION (kernel/sched/cpufreq_schedutil.c)"
+          exit 1
+        fi
+        echo "Applying $SCHEDUTIL_PATCH"
+        patch -p1 --forward < "$SCHEDUTIL_PATCH"
+        
         echo "✅ Optimisation Patches applied"
         echo "::endgroup::"
 
