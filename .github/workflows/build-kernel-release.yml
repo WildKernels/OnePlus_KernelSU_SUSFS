@@ -113,7 +113,7 @@ jobs:
       ksu_options_normalized: ${{ steps.set-matrix.outputs.ksu_options_normalized }}
       susfs_base_version: ${{ steps.set-matrix.outputs.susfs_base_version }}
     env:
-      GH_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_HTTP_TIMEOUT: 600
     steps:
       - name: 📥 Checkout Code (to access configs/)
@@ -1337,7 +1337,7 @@ jobs:
           ksu-type: ksun
           dist-dir: ./downloaded-artifacts
           commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
-          github-token: ${{ inputs.github_token }}
+          github-token: ${{ env.GH_TOKEN }}
 
       - name: Download KSU Manager
         uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@f3dc3e69c6a9f734ddf800224bb7396af3f3771d
@@ -1346,7 +1346,7 @@ jobs:
           ksu-type: ksu
           dist-dir: ./downloaded-artifacts
           commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
-          github-token: ${{ inputs.github_token }}
+          github-token: ${{ env.GH_TOKEN }}
 
       - name: 📝 Generate Device List and Final Release Notes
         id: generate-notes
