@@ -1759,6 +1759,22 @@ runs:
         echo "Applying $FAIR_PATCH"
         patch -p1 --forward < "$FAIR_PATCH"
         
+        echo "Patching cpufreq force schedutil (cpufreq_force_schedutil_$KERNEL_VERSION)"
+        GOVERNOR_PATCH=""
+        for candidate in "$KERNEL_PATCHES_FOLDER/common/cpufreq_force_schedutil_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/cpufreq_force_schedutil_"$KERNEL_VERSION"_*.patch; do
+          [ -f "$candidate" ] || continue
+          if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
+            GOVERNOR_PATCH="$candidate"
+            break
+          fi
+        done
+        if [ -z "$GOVERNOR_PATCH" ]; then
+          echo "::error::No cpufreq force-schedutil patch applies to $KERNEL_VERSION (drivers/cpufreq/cpufreq.c)"
+          exit 1
+        fi
+        echo "Applying $GOVERNOR_PATCH"
+        patch -p1 --forward < "$GOVERNOR_PATCH"
+        
         echo "✅ Optimisation Patches applied"
         echo "::endgroup::"
 
