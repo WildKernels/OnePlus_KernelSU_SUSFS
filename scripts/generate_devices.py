@@ -59,6 +59,7 @@ SCHEMA = {
     "unicode": {"type": "bool"},
     "ntsync": {"type": "bool"},
     "sdp900ma": {"type": "bool"},
+    "plc": {"type": "bool"},
     "usbadb_gate": {"type": "bool"},
     "adios": {"type": "bool"},
     "blacklist_modules": {"type": "blacklist"},
