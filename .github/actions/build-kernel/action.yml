@@ -1793,6 +1793,38 @@ runs:
         echo "Applying $GOVERNOR_PATCH"
         patch -p1 --forward < "$GOVERNOR_PATCH"
         
+        echo "Patching Sultan RCU unbound optimizations (rcu_unbound_$KERNEL_VERSION)"
+        RCU_PATCH=""
+        for candidate in "$KERNEL_PATCHES_FOLDER/common/rcu_unbound_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/rcu_unbound_"$KERNEL_VERSION"_*.patch; do
+          [ -f "$candidate" ] || continue
+          if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
+            RCU_PATCH="$candidate"
+            break
+          fi
+        done
+        if [ -z "$RCU_PATCH" ]; then
+          echo "::error::No Sultan RCU unbound patch applies to $KERNEL_VERSION (kernel/rcu/tree.c)"
+          exit 1
+        fi
+        echo "Applying $RCU_PATCH"
+        patch -p1 --forward < "$RCU_PATCH"
+        
+        echo "Patching Sultan kernfs stack buffer optimization (kernfs_stackbuf_$KERNEL_VERSION)"
+        KERNFS_PATCH=""
+        for candidate in "$KERNEL_PATCHES_FOLDER/common/kernfs_stackbuf_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/kernfs_stackbuf_"$KERNEL_VERSION"_*.patch; do
+          [ -f "$candidate" ] || continue
+          if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
+            KERNFS_PATCH="$candidate"
+            break
+          fi
+        done
+        if [ -z "$KERNFS_PATCH" ]; then
+          echo "::error::No Sultan kernfs stack buffer patch applies to $KERNEL_VERSION (fs/kernfs/file.c)"
+          exit 1
+        fi
+        echo "Applying $KERNFS_PATCH"
+        patch -p1 --forward < "$KERNFS_PATCH"
+        
         echo "✅ Optimisation Patches applied"
         echo "::endgroup::"
 
