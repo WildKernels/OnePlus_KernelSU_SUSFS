@@ -174,6 +174,10 @@ runs:
         plc="$OP_PLC"
         usbadb_gate="$OP_USBADB_GATE"
         adios="$OP_ADIOS"
+        net_capture="$OP_NET_CAPTURE"
+        instrumentation="$OP_INSTRUMENTATION"
+        usb_lab="$OP_USB_LAB"
+        bt_can="$OP_BT_CAN"
         blacklist_modules="$OP_BLACKLIST_MODULES"
         optimize='${{ inputs.optimize_level }}'
         mlgo='${{ inputs.mlgo }}'
@@ -350,6 +354,30 @@ runs:
           errors+=("Input 'adios' cannot be empty")
         elif [[ "$adios" != "true" && "$adios" != "false" ]]; then
           errors+=("Input 'adios' contains invalid characters. Allowed: 'true' or 'false'. Got: '$adios'")
+        fi
+
+        if [[ -z "$net_capture" ]]; then
+          errors+=("Input 'net_capture' cannot be empty")
+        elif [[ "$net_capture" != "true" && "$net_capture" != "false" ]]; then
+          errors+=("Input 'net_capture' contains invalid characters. Allowed: 'true' or 'false'. Got: '$net_capture'")
+        fi
+
+        if [[ -z "$instrumentation" ]]; then
+          errors+=("Input 'instrumentation' cannot be empty")
+        elif [[ "$instrumentation" != "true" && "$instrumentation" != "false" ]]; then
+          errors+=("Input 'instrumentation' contains invalid characters. Allowed: 'true' or 'false'. Got: '$instrumentation'")
+        fi
+
+        if [[ -z "$usb_lab" ]]; then
+          errors+=("Input 'usb_lab' cannot be empty")
+        elif [[ "$usb_lab" != "true" && "$usb_lab" != "false" ]]; then
+          errors+=("Input 'usb_lab' contains invalid characters. Allowed: 'true' or 'false'. Got: '$usb_lab'")
+        fi
+
+        if [[ -z "$bt_can" ]]; then
+          errors+=("Input 'bt_can' cannot be empty")
+        elif [[ "$bt_can" != "true" && "$bt_can" != "false" ]]; then
+          errors+=("Input 'bt_can' contains invalid characters. Allowed: 'true' or 'false'. Got: '$bt_can'")
         fi
         
         case "$optimize" in
@@ -791,6 +819,42 @@ runs:
             echo "Error: Modification failed or line is missing."
         fi
 
+        echo "::endgroup::"
+
+    - name: Build pahole 1.31 for BTF
+      if: ${{ env.OP_INSTRUMENTATION == 'true' }}
+      shell: bash
+      env:
+        PAHOLE_ROOT: ${{ runner.temp }}/pahole-1.31
+        DWARVES_SRC: ${{ runner.temp }}/dwarves-1.31
+      run: |
+        set -euo pipefail
+        echo "::group::Build pahole 1.31 for BTF"
+        if [ ! -x "$PAHOLE_ROOT/pahole" ]; then
+          rm -rf "$DWARVES_SRC"
+          git clone --depth 1 --branch v1.31 --recurse-submodules \
+            https://github.com/acmel/dwarves.git "$DWARVES_SRC"
+          cmake -S "$DWARVES_SRC" -B "$DWARVES_SRC/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
+            -DGIT_SUBMODULE=OFF
+          cmake --build "$DWARVES_SRC/build" --target pahole -j"$(nproc)"
+          mkdir -p "$PAHOLE_ROOT/lib"
+          cp "$DWARVES_SRC/build/pahole" "$PAHOLE_ROOT/pahole"
+          cp -a "$DWARVES_SRC/build"/libdwarves*.so* "$PAHOLE_ROOT/lib/"
+        fi
+        cat > "$PAHOLE_ROOT/pahole-wrapper.sh" <<'EOF'
+        #!/bin/sh
+        DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+        LD_LIBRARY_PATH="$DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+          exec "$DIR/pahole" \
+            --skip_encoding_btf_enum64 \
+            --skip_encoding_btf_decl_tag \
+            --skip_encoding_btf_type_tag "$@"
+        EOF
+        chmod +x "$PAHOLE_ROOT/pahole-wrapper.sh"
+        "$PAHOLE_ROOT/pahole-wrapper.sh" --version
+        echo "PAHOLE_BIN=$PAHOLE_ROOT/pahole-wrapper.sh" >> "$GITHUB_ENV"
         echo "::endgroup::"
 
     - name: Fetch SusFS and Other Dependencies
@@ -2168,6 +2232,74 @@ runs:
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" --set-val FRAME_WARN 0
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e TRACEPOINTS
 
+    - name: Add Optional Analysis and Lab Features
+      if: ${{ env.OP_NET_CAPTURE == 'true' || env.OP_INSTRUMENTATION == 'true' || env.OP_USB_LAB == 'true' || env.OP_BT_CAN == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Add optional feature configs"
+        DEFCONFIG="$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
+        enable_cfg() {
+          "$COMMON_KERNEL_FOLDER/scripts/config" --file "$DEFCONFIG" -e "$1"
+        }
+
+        if [ "$OP_NET_CAPTURE" = "true" ]; then
+          echo "Adding network capture and diagnostic options"
+          for opt in \
+            NET_CLS_FLOWER NET_ACT_SAMPLE NET_ACT_VLAN \
+            NET_ACT_TUNNEL_KEY NET_EMATCH_IPSET PSAMPLE \
+            UNIX_DIAG PACKET_DIAG NETLINK_DIAG \
+            INET_DIAG INET_TCP_DIAG INET_UDP_DIAG \
+            PPP_ASYNC PPPOE; do
+            enable_cfg "$opt"
+          done
+        fi
+
+        if [ "$OP_INSTRUMENTATION" = "true" ]; then
+          echo "Adding BTF and BPF instrumentation options"
+          for opt in DEBUG_INFO_BTF BPF_KPROBE_OVERRIDE PROC_KCORE; do
+            enable_cfg "$opt"
+          done
+          # Force struct xdp_buff into BTF on 5.10 so resolve_btfids finds it.
+          if [ "$KERNEL_VER" = "5.10" ] && [ -f "$COMMON_KERNEL_FOLDER/net/core/xdp.c" ]; then
+            if ! grep -q 'BTF_TYPE_EMIT(struct xdp_buff)' "$COMMON_KERNEL_FOLDER/net/core/xdp.c"; then
+              (cd "$COMMON_KERNEL_FOLDER" && patch -p1 --forward \
+                < "${{ github.action_path }}/patches/0003-btf-emit-xdp-buff.patch")
+            fi
+          fi
+        fi
+
+        if [ "$OP_USB_LAB" = "true" ]; then
+          echo "Adding USB host/gadget and container storage options"
+          for opt in \
+            USB_SERIAL USB_SERIAL_GENERIC USB_SERIAL_FTDI_SIO \
+            USB_SERIAL_CP210X USB_SERIAL_PL2303 USB_SERIAL_CH341 \
+            USB_SERIAL_OPTION USB_SERIAL_MCT_U232 USB_SERIAL_QUALCOMM \
+            USB_USBNET USB_NET_CDCETHER USB_NET_CDC_NCM \
+            USB_NET_CDC_MBIM USB_NET_CDC_EEM USB_NET_RNDIS_HOST \
+            USB_NET_AX8817X USB_NET_AX88179_178A USB_RTL8152 \
+            USB_NET_QMI_WWAN USB_NET_HUAWEI_CDC_NCM \
+            USB_RAW_GADGET USB_GADGETFS \
+            SQUASHFS SQUASHFS_XATTR SQUASHFS_ZLIB SQUASHFS_LZ4 \
+            SQUASHFS_XZ SQUASHFS_ZSTD ISO9660_FS UDF_FS \
+            OVERLAY_FS_INDEX OVERLAY_FS_METACOPY OVERLAY_FS_REDIRECT_DIR; do
+            enable_cfg "$opt"
+          done
+          # 64-bit overlayfs xino inodes break 32-bit bionic realpath().
+          "$COMMON_KERNEL_FOLDER/scripts/config" --file "$DEFCONFIG" -d OVERLAY_FS_XINO_AUTO
+        fi
+
+        if [ "$OP_BT_CAN" = "true" ]; then
+          echo "Adding USB Bluetooth and CAN options"
+          for opt in \
+            BT_HCIBTUSB BT_HCIBTUSB_AUTOSUSPEND BT_BNEP BT_HCIVHCI \
+            CAN_VCAN CAN_SLCAN CAN_GS_USB CAN_PEAK_USB CAN_8DEV_USB \
+            CAN_EMS_USB CAN_ESD_USB2 CAN_ISOTP CAN_J1939; do
+            enable_cfg "$opt"
+          done
+        fi
+        echo "::endgroup::"
+
     - name: Add RUST build configs
       shell: bash
       if: ${{ env.OP_RUST_BUILD == 'true' }}
@@ -2219,6 +2351,13 @@ runs:
         patch -p1 < "$KERNEL_PATCHES_FOLDER/common/fake_config.patch"
         
         OPTIONS=()
+
+        add_fake_options() {
+          local opt
+          for opt in "$@"; do
+            OPTIONS+=("CONFIG_$opt")
+          done
+        }
         
         if [ "$OP_BBR" = "true" ] || [ "$OP_BBR3" = "true" ]; then
           OPTIONS+=("CONFIG_TCP_CONG_ADVANCED")
@@ -2226,6 +2365,36 @@ runs:
         
         if [ "$OP_IP_SET" = "true" ]; then
           OPTIONS+=("CONFIG_IP6_NF_NAT")
+        fi
+
+        if [ "$OP_NET_CAPTURE" = "true" ]; then
+          add_fake_options NET_CLS_FLOWER NET_ACT_SAMPLE \
+            NET_ACT_VLAN NET_ACT_TUNNEL_KEY NET_EMATCH_IPSET PSAMPLE \
+            UNIX_DIAG PACKET_DIAG NETLINK_DIAG \
+            INET_DIAG INET_TCP_DIAG INET_UDP_DIAG PPP_ASYNC PPPOE
+        fi
+
+        if [ "$OP_INSTRUMENTATION" = "true" ]; then
+          add_fake_options DEBUG_INFO_BTF BPF_KPROBE_OVERRIDE PROC_KCORE
+        fi
+
+        if [ "$OP_USB_LAB" = "true" ]; then
+          add_fake_options USB_SERIAL USB_SERIAL_GENERIC USB_SERIAL_FTDI_SIO \
+            USB_SERIAL_CP210X USB_SERIAL_PL2303 USB_SERIAL_CH341 \
+            USB_SERIAL_OPTION USB_SERIAL_MCT_U232 USB_SERIAL_QUALCOMM \
+            USB_USBNET USB_NET_CDCETHER USB_NET_CDC_NCM USB_NET_CDC_MBIM \
+            USB_NET_CDC_EEM USB_NET_RNDIS_HOST USB_NET_AX8817X \
+            USB_NET_AX88179_178A USB_RTL8152 USB_NET_QMI_WWAN \
+            USB_NET_HUAWEI_CDC_NCM USB_RAW_GADGET USB_GADGETFS \
+            SQUASHFS SQUASHFS_XATTR SQUASHFS_ZLIB SQUASHFS_LZ4 \
+            SQUASHFS_XZ SQUASHFS_ZSTD ISO9660_FS UDF_FS \
+            OVERLAY_FS_INDEX OVERLAY_FS_METACOPY OVERLAY_FS_REDIRECT_DIR
+        fi
+
+        if [ "$OP_BT_CAN" = "true" ]; then
+          add_fake_options BT_HCIBTUSB BT_HCIBTUSB_AUTOSUSPEND BT_BNEP \
+            BT_HCIVHCI CAN_VCAN CAN_SLCAN CAN_GS_USB CAN_PEAK_USB \
+            CAN_8DEV_USB CAN_EMS_USB CAN_ESD_USB2 CAN_ISOTP CAN_J1939
         fi
         
         CONFIG_STRING="${OPTIONS[*]}"
@@ -2349,7 +2518,11 @@ runs:
         export LLVM=1 LLVM_IAS=1
         export ARCH=arm64 SUBARCH=arm64
         export CROSS_COMPILE=aarch64-linux-gnu-
-        export PAHOLE="$KERNEL_PLATFORM_FOLDER/prebuilts/kernel-build-tools/linux-x86/bin/pahole"
+        if [ -n "${PAHOLE_BIN:-}" ]; then
+          export PAHOLE="$PAHOLE_BIN"
+        else
+          export PAHOLE="$KERNEL_PLATFORM_FOLDER/prebuilts/kernel-build-tools/linux-x86/bin/pahole"
+        fi
         export LD=ld.lld HOSTLD=ld.lld AR=llvm-ar NM=llvm-nm 
         export OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
         
@@ -2877,6 +3050,10 @@ runs:
           echo "Oplus PLC Support: ${{ env.OP_PLC }}"
           echo "USB based ADB gating support: ${{ env.OP_USBADB_GATE }}"
           echo "ADIOS I/O Scheduler: ${{ env.OP_ADIOS }}"
+          echo "Net Capture Suite: ${{ env.OP_NET_CAPTURE }}"
+          echo "BTF / Instrumentation: ${{ env.OP_INSTRUMENTATION }}"
+          echo "USB Lab / Containers: ${{ env.OP_USB_LAB }}"
+          echo "Bluetooth / CAN: ${{ env.OP_BT_CAN }}"
           echo ""
           echo "Image SHA256: ${{ steps.collect_stats.outputs.image_sha256 }}"
           echo "AnyKernel3 ZIP SHA256: ${{ steps.create_zip.outputs.zip_sha256 }}"
@@ -2948,6 +3125,10 @@ runs:
           echo "| **Oplus PLC Support** | ${{ env.OP_PLC }} |"
           echo "| **USB based ADB gating support** | ${{ env.OP_USBADB_GATE }} |"
           echo "| **ADIOS I/O Scheduler** | ${{ env.OP_ADIOS }} |"
+          echo "| **Net Capture Suite** | ${{ env.OP_NET_CAPTURE }} |"
+          echo "| **BTF / Instrumentation** | ${{ env.OP_INSTRUMENTATION }} |"
+          echo "| **USB Lab / Containers** | ${{ env.OP_USB_LAB }} |"
+          echo "| **Bluetooth / CAN** | ${{ env.OP_BT_CAN }} |"
           
           echo ""
           echo "### 📊 Build Metrics"

@@ -40,6 +40,10 @@ defaults:
   plc: false
   usbadb_gate: true
   adios: true
+  net_capture: false
+  instrumentation: false
+  usb_lab: false
+  bt_can: false
   uname: OP-WILD
   blacklist_profile: common
 kmi_defaults:
@@ -1250,6 +1254,10 @@ devices:
   os_version: A16
   overrides:
     plc: true
+    net_capture: true
+    instrumentation: true
+    usb_lab: true
+    bt_can: true
 - model: OP12
   soc: pineapple
   branch: wild/sm8650
