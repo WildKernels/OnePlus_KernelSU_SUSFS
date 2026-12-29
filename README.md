@@ -88,6 +88,10 @@ Flashing this kernel will not void your warranty, but there is always a risk of 
 - 🔌 **Oplus PLC (Bypass Charging) Support**: Enables plc_support dt only. Requires the [oplus_bypass_charging module](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) for the settings options to control it. [5.10/5.15 kernels only]
 - ♆♆ **USB-ADB Gating**: Control adb state based on USB connection state
 - 🧭 **ADIOS I/O Scheduler**: Adaptive I/O scheduler for lower latency under storage load (default elevator; not available on 6.1.57/6.1.75 kernels)
+- 📡 **Net Capture Suite** *(optional, `net_capture`)*: tc flower/ct/sample/vlan/tunnel_key, psample, socket diagnostics, PPPoE
+- 🧪 **BTF / Instrumentation** *(optional, `instrumentation`)*: BTF/CO-RE, BPF kprobe override, `/proc/kcore` (requires pahole 1.31, built in CI)
+- 🔌 **USB Lab / Containers** *(optional, `usb_lab`)*: USB serial and Ethernet adapters, raw-gadget/gadgetfs, SquashFS/ISO9660/UDF, overlayfs index/metacopy/redirect
+- 📶 **Bluetooth / CAN** *(optional, `bt_can`)*: USB Bluetooth adapters, BNEP, virtual HCI, CAN drivers including ISO-TP and J1939
 
 ---
 

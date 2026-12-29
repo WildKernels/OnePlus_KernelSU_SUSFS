@@ -62,6 +62,10 @@ SCHEMA = {
     "plc": {"type": "bool"},
     "usbadb_gate": {"type": "bool"},
     "adios": {"type": "bool"},
+    "net_capture": {"type": "bool"},
+    "instrumentation": {"type": "bool"},
+    "usb_lab": {"type": "bool"},
+    "bt_can": {"type": "bool"},
     "blacklist_modules": {"type": "blacklist"},
     "uname": {},
 }
