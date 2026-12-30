@@ -136,7 +136,15 @@ runs:
       run: |
         set -euo pipefail
         echo '${{ inputs.op_config_json }}' > /tmp/config.json
-        jq -r 'to_entries[] | "OP_\(.key | ascii_upcase)=\(.value)"' /tmp/config.json >> "$GITHUB_ENV"
+        jq -r 'to_entries[] | select(.key != "opt") | "OP_\(.key | ascii_upcase)=\(.value)"' /tmp/config.json >> "$GITHUB_ENV"
+        # opt may be bool (all groups) or object {group: bool}; emit master OP_OPT (any group on)
+        # plus one OP_OPT_<GROUP> per subkey. Missing subkeys default to true (legacy opt:true behaviour).
+        jq -r '. as $c
+          | (["mem_ops", "misc", "schedutil", "fair", "force_schedutil", "rcu_unbound", "kernfs_stackbuf"]
+             | map(. as $f | {($f): (if ($c.opt | type) == "object" then (if $c.opt[$f] == null then true else $c.opt[$f] end) elif $c.opt == false then false else true end)})
+             | add) as $flags
+          | "OP_OPT=\($flags | to_entries | map(.value) | any)",
+            ($flags | to_entries[] | "OP_OPT_\(.key | ascii_upcase)=\(.value)")' /tmp/config.json >> "$GITHUB_ENV"
         echo "Parsed config:"
         jq '.' /tmp/config.json
 
@@ -251,6 +259,13 @@ runs:
         elif [[ "$opt" != "true" && "$opt" != "false" ]]; then
           errors+=("Input 'opt' contains invalid characters. Allowed: 'true' or 'false'. Got: '$opt'")
         fi
+        for _opt_sub in MEM_OPS MISC SCHEDUTIL FAIR FORCE_SCHEDUTIL RCU_UNBOUND KERNFS_STACKBUF; do
+          _opt_val_name="OP_OPT_${_opt_sub}"
+          _opt_val="${!_opt_val_name:-true}"
+          if [[ "$_opt_val" != "true" && "$_opt_val" != "false" ]]; then
+            errors+=("Input 'opt.$_opt_sub' contains invalid characters. Allowed: 'true' or 'false'. Got: '$_opt_val'")
+          fi
+        done
         
         if [[ -z "$bbg" ]]; then
           errors+=("Input 'bbg' cannot be empty")
@@ -1702,148 +1717,176 @@ runs:
         cd "$COMMON_KERNEL_FOLDER"
         KERNEL_VERSION="${{ env.KERNEL_VER }}"
         MIN_VERSION="5.16"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/optimized_mem_operations.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/file_struct_8bytes_align.patch"
-        if [ "$KERNEL_VERSION" = "6.18" ]; then
-          # 6.18 made sysctl_vfs_cache_pressure static (and dropped its EXPORT_SYMBOL_GPL), so the generic patch no longer matches; apply the same default change (100 -> 50) directly.
-          sed -i 's/^static int sysctl_vfs_cache_pressure __read_mostly = 100;/static int sysctl_vfs_cache_pressure __read_mostly = 50;/' fs/dcache.c
+        if [ "${OP_OPT_MEM_OPS:-true}" = "true" ]; then
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/optimized_mem_operations.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/file_struct_8bytes_align.patch"
+          if [ "$KERNEL_VERSION" = "6.18" ]; then
+            # 6.18 made sysctl_vfs_cache_pressure static (and dropped its EXPORT_SYMBOL_GPL), so the generic patch no longer matches; apply the same default change (100 -> 50) directly.
+            sed -i 's/^static int sysctl_vfs_cache_pressure __read_mostly = 100;/static int sysctl_vfs_cache_pressure __read_mostly = 50;/' fs/dcache.c
+          else
+            patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_cache_pressure.patch"
+          fi
+          
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/mem_opt_prefetch.patch"
+          
+          if [ "$(printf '%s\n' "$KERNEL_VERSION" "$MIN_VERSION" | sort -V | tail -n1)" = "$KERNEL_VERSION" ]; then
+            patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/optimise_memcmp.patch"
+          elif [ "$(printf '%s\n' "$KERNEL_VERSION" "5.11" | sort -V | tail -n1)" = "$KERNEL_VERSION" ]; then
+            sed -e 's/SYM_FUNC_START(__pi_memcmp)/SYM_FUNC_START_WEAK_PI(memcmp)/' -e 's/SYM_FUNC_END(__pi_memcmp)/SYM_FUNC_END_PI(memcmp)/' -e 's/SYM_FUNC_ALIAS_WEAK(memcmp, __pi_memcmp)/EXPORT_SYMBOL_NOKASAN(memcmp)/' "$KERNEL_PATCHES_FOLDER/common/optimise_memcmp.patch" | patch -p1 --forward
+          else
+            echo "Optimised memcmp patch not found!"
+          fi
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/minimise_wakeup_time.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/int_sqrt.patch"
+          if [ "$OP_BBR" = "false" ] && [ "$OP_BBR3" = "false" ]; then
+            patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/force_tcp_nodelay.patch"
+          fi
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_gc_thread_sleep_time.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/add_timeout_wakelocks_globally.patch"
+          if [ "$KERNEL_VERSION" = "6.18" ]; then
+            echo "f2fs congestion timeout already upstream on 6.18 (DEFAULT_SCHEDULE_TIMEOUT=1), skipping f2fs_reduce_congestion patch"
+          else
+            patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/f2fs_reduce_congestion.patch"
+          fi
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_freeze_timeout.patch"
+          
+          if [ "$(printf '%s\n' "$KERNEL_VERSION" "$MIN_VERSION" | sort -V | head -n1)" = "$KERNEL_VERSION" ]; then
+            patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/clear_page_16bytes_align.patch"
+          else
+            cat "$KERNEL_PATCHES_FOLDER/common/clear_page_16bytes_align.patch" | sed -e 's/SYM_FUNC_START_PI(clear_page)/SYM_FUNC_START_PI(__pi_clear_page)/' | patch -p1 -F3 --forward
+          fi
         else
-          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_cache_pressure.patch"
+          echo "⏭️ Skipping mem optimisation patches (opt.mem_ops=false)"
         fi
         
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/mem_opt_prefetch.patch"
-        
-        if [ "$(printf '%s\n' "$KERNEL_VERSION" "$MIN_VERSION" | sort -V | tail -n1)" = "$KERNEL_VERSION" ]; then
-          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/optimise_memcmp.patch"
-        elif [ "$(printf '%s\n' "$KERNEL_VERSION" "5.11" | sort -V | tail -n1)" = "$KERNEL_VERSION" ]; then
-          sed -e 's/SYM_FUNC_START(__pi_memcmp)/SYM_FUNC_START_WEAK_PI(memcmp)/' -e 's/SYM_FUNC_END(__pi_memcmp)/SYM_FUNC_END_PI(memcmp)/' -e 's/SYM_FUNC_ALIAS_WEAK(memcmp, __pi_memcmp)/EXPORT_SYMBOL_NOKASAN(memcmp)/' "$KERNEL_PATCHES_FOLDER/common/optimise_memcmp.patch" | patch -p1 --forward
+        if [ "${OP_OPT_MISC:-true}" = "true" ]; then
+          echo "Patching add_limitation_scaling_min_freq.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/add_limitation_scaling_min_freq.patch"
+          echo "Patching re_write_limitation_scaling_min_freq.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/re_write_limitation_scaling_min_freq.patch"
+          echo "Patching adjust_cpu_scan_order.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/adjust_cpu_scan_order.patch"
+          echo "Patching avoid_extra_s2idle_wake_attempts.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/avoid_extra_s2idle_wake_attempts.patch"
+          echo "Patching disable_cache_hot_buddy.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/disable_cache_hot_buddy.patch"
+          echo "Patching f2fs_enlarge_min_fsync_blocks.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/f2fs_enlarge_min_fsync_blocks.patch"
+          echo "Patching increase_ext4_default_commit_age.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/increase_ext4_default_commit_age.patch"
+          echo "Patching increase_sk_mem_packets.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/increase_sk_mem_packets.patch"
+          echo "Patching reduce_pci_pme_wakeups.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_pci_pme_wakeups.patch"
+          echo "Patching silence_irq_cpu_logspam.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/silence_irq_cpu_logspam.patch"
+          echo "Patching silence_system_logspam.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/silence_system_logspam.patch"
+          echo "Patching use_unlikely_wrap_cpufreq.patch"
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/use_unlikely_wrap_cpufreq.patch"
         else
-          echo "Optimised memcmp patch not found!"
+          echo "⏭️ Skipping misc optimisation patches (opt.misc=false)"
         fi
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/minimise_wakeup_time.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/int_sqrt.patch"
-        if [ "$OP_BBR" = "false" ] && [ "$OP_BBR3" = "false" ]; then
-          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/force_tcp_nodelay.patch"
-        fi
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_gc_thread_sleep_time.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/add_timeout_wakelocks_globally.patch"
-        if [ "$KERNEL_VERSION" = "6.18" ]; then
-          echo "f2fs congestion timeout already upstream on 6.18 (DEFAULT_SCHEDULE_TIMEOUT=1), skipping f2fs_reduce_congestion patch"
+        
+        if [ "${OP_OPT_SCHEDUTIL:-true}" = "true" ]; then
+          echo "Patching Sultan schedutil optimizations (schedutil_$KERNEL_VERSION)"
+          SCHEDUTIL_PATCH=""
+          for candidate in "$KERNEL_PATCHES_FOLDER/common/schedutil_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/schedutil_"$KERNEL_VERSION"_*.patch; do
+            [ -f "$candidate" ] || continue
+            if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
+              SCHEDUTIL_PATCH="$candidate"
+              break
+            fi
+          done
+          if [ -z "$SCHEDUTIL_PATCH" ]; then
+            echo "::error::No Sultan schedutil patch applies to $KERNEL_VERSION (kernel/sched/cpufreq_schedutil.c)"
+            exit 1
+          fi
+          echo "Applying $SCHEDUTIL_PATCH"
+          patch -p1 --forward < "$SCHEDUTIL_PATCH"
         else
-          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/f2fs_reduce_congestion.patch"
+          echo "⏭️ Skipping Sultan schedutil optimizations (opt.schedutil=false)"
         fi
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_freeze_timeout.patch"
         
-        if [ "$(printf '%s\n' "$KERNEL_VERSION" "$MIN_VERSION" | sort -V | head -n1)" = "$KERNEL_VERSION" ]; then
-          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/clear_page_16bytes_align.patch"
+        if [ "${OP_OPT_FAIR:-true}" = "true" ]; then
+          echo "Patching Sultan fair optimizations (fair_$KERNEL_VERSION)"
+          FAIR_PATCH=""
+          for candidate in "$KERNEL_PATCHES_FOLDER/common/fair_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/fair_"$KERNEL_VERSION"_*.patch; do
+            [ -f "$candidate" ] || continue
+            if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
+              FAIR_PATCH="$candidate"
+              break
+            fi
+          done
+          if [ -z "$FAIR_PATCH" ]; then
+            echo "::error::No Sultan fair patch applies to $KERNEL_VERSION (kernel/sched/fair.c)"
+            exit 1
+          fi
+          echo "Applying $FAIR_PATCH"
+          patch -p1 --forward < "$FAIR_PATCH"
         else
-          cat "$KERNEL_PATCHES_FOLDER/common/clear_page_16bytes_align.patch" | sed -e 's/SYM_FUNC_START_PI(clear_page)/SYM_FUNC_START_PI(__pi_clear_page)/' | patch -p1 -F3 --forward
+          echo "⏭️ Skipping Sultan fair optimizations (opt.fair=false)"
         fi
         
-        echo "Patching add_limitation_scaling_min_freq.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/add_limitation_scaling_min_freq.patch"
-        echo "Patching re_write_limitation_scaling_min_freq.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/re_write_limitation_scaling_min_freq.patch"
-        echo "Patching adjust_cpu_scan_order.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/adjust_cpu_scan_order.patch"
-        echo "Patching avoid_extra_s2idle_wake_attempts.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/avoid_extra_s2idle_wake_attempts.patch"
-        echo "Patching disable_cache_hot_buddy.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/disable_cache_hot_buddy.patch"
-        echo "Patching f2fs_enlarge_min_fsync_blocks.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/f2fs_enlarge_min_fsync_blocks.patch"
-        echo "Patching increase_ext4_default_commit_age.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/increase_ext4_default_commit_age.patch"
-        echo "Patching increase_sk_mem_packets.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/increase_sk_mem_packets.patch"
-        echo "Patching reduce_pci_pme_wakeups.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_pci_pme_wakeups.patch"
-        echo "Patching silence_irq_cpu_logspam.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/silence_irq_cpu_logspam.patch"
-        echo "Patching silence_system_logspam.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/silence_system_logspam.patch"
-        echo "Patching use_unlikely_wrap_cpufreq.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/use_unlikely_wrap_cpufreq.patch"
-        
-        echo "Patching Sultan schedutil optimizations (schedutil_$KERNEL_VERSION)"
-        SCHEDUTIL_PATCH=""
-        for candidate in "$KERNEL_PATCHES_FOLDER/common/schedutil_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/schedutil_"$KERNEL_VERSION"_*.patch; do
-          [ -f "$candidate" ] || continue
-          if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
-            SCHEDUTIL_PATCH="$candidate"
-            break
+        if [ "${OP_OPT_FORCE_SCHEDUTIL:-true}" = "true" ]; then
+          echo "Patching cpufreq force schedutil (cpufreq_force_schedutil_$KERNEL_VERSION)"
+          GOVERNOR_PATCH=""
+          for candidate in "$KERNEL_PATCHES_FOLDER/common/cpufreq_force_schedutil_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/cpufreq_force_schedutil_"$KERNEL_VERSION"_*.patch; do
+            [ -f "$candidate" ] || continue
+            if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
+              GOVERNOR_PATCH="$candidate"
+              break
+            fi
+          done
+          if [ -z "$GOVERNOR_PATCH" ]; then
+            echo "::error::No cpufreq force-schedutil patch applies to $KERNEL_VERSION (drivers/cpufreq/cpufreq.c)"
+            exit 1
           fi
-        done
-        if [ -z "$SCHEDUTIL_PATCH" ]; then
-          echo "::error::No Sultan schedutil patch applies to $KERNEL_VERSION (kernel/sched/cpufreq_schedutil.c)"
-          exit 1
+          echo "Applying $GOVERNOR_PATCH"
+          patch -p1 --forward < "$GOVERNOR_PATCH"
+        else
+          echo "⏭️ Skipping cpufreq force schedutil (opt.force_schedutil=false)"
         fi
-        echo "Applying $SCHEDUTIL_PATCH"
-        patch -p1 --forward < "$SCHEDUTIL_PATCH"
         
-        echo "Patching Sultan fair optimizations (fair_$KERNEL_VERSION)"
-        FAIR_PATCH=""
-        for candidate in "$KERNEL_PATCHES_FOLDER/common/fair_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/fair_"$KERNEL_VERSION"_*.patch; do
-          [ -f "$candidate" ] || continue
-          if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
-            FAIR_PATCH="$candidate"
-            break
+        if [ "${OP_OPT_RCU_UNBOUND:-true}" = "true" ]; then
+          echo "Patching Sultan RCU unbound optimizations (rcu_unbound_$KERNEL_VERSION)"
+          RCU_PATCH=""
+          for candidate in "$KERNEL_PATCHES_FOLDER/common/rcu_unbound_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/rcu_unbound_"$KERNEL_VERSION"_*.patch; do
+            [ -f "$candidate" ] || continue
+            if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
+              RCU_PATCH="$candidate"
+              break
+            fi
+          done
+          if [ -z "$RCU_PATCH" ]; then
+            echo "::error::No Sultan RCU unbound patch applies to $KERNEL_VERSION (kernel/rcu/tree.c)"
+            exit 1
           fi
-        done
-        if [ -z "$FAIR_PATCH" ]; then
-          echo "::error::No Sultan fair patch applies to $KERNEL_VERSION (kernel/sched/fair.c)"
-          exit 1
+          echo "Applying $RCU_PATCH"
+          patch -p1 --forward < "$RCU_PATCH"
+        else
+          echo "⏭️ Skipping Sultan RCU unbound (opt.rcu_unbound=false)"
         fi
-        echo "Applying $FAIR_PATCH"
-        patch -p1 --forward < "$FAIR_PATCH"
         
-        echo "Patching cpufreq force schedutil (cpufreq_force_schedutil_$KERNEL_VERSION)"
-        GOVERNOR_PATCH=""
-        for candidate in "$KERNEL_PATCHES_FOLDER/common/cpufreq_force_schedutil_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/cpufreq_force_schedutil_"$KERNEL_VERSION"_*.patch; do
-          [ -f "$candidate" ] || continue
-          if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
-            GOVERNOR_PATCH="$candidate"
-            break
+        if [ "${OP_OPT_KERNFS_STACKBUF:-true}" = "true" ]; then
+          echo "Patching Sultan kernfs stack buffer optimization (kernfs_stackbuf_$KERNEL_VERSION)"
+          KERNFS_PATCH=""
+          for candidate in "$KERNEL_PATCHES_FOLDER/common/kernfs_stackbuf_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/kernfs_stackbuf_"$KERNEL_VERSION"_*.patch; do
+            [ -f "$candidate" ] || continue
+            if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
+              KERNFS_PATCH="$candidate"
+              break
+            fi
+          done
+          if [ -z "$KERNFS_PATCH" ]; then
+            echo "::error::No Sultan kernfs stack buffer patch applies to $KERNEL_VERSION (fs/kernfs/file.c)"
+            exit 1
           fi
-        done
-        if [ -z "$GOVERNOR_PATCH" ]; then
-          echo "::error::No cpufreq force-schedutil patch applies to $KERNEL_VERSION (drivers/cpufreq/cpufreq.c)"
-          exit 1
+          echo "Applying $KERNFS_PATCH"
+          patch -p1 --forward < "$KERNFS_PATCH"
+        else
+          echo "⏭️ Skipping Sultan kernfs stack buffer (opt.kernfs_stackbuf=false)"
         fi
-        echo "Applying $GOVERNOR_PATCH"
-        patch -p1 --forward < "$GOVERNOR_PATCH"
-        
-        echo "Patching Sultan RCU unbound optimizations (rcu_unbound_$KERNEL_VERSION)"
-        RCU_PATCH=""
-        for candidate in "$KERNEL_PATCHES_FOLDER/common/rcu_unbound_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/rcu_unbound_"$KERNEL_VERSION"_*.patch; do
-          [ -f "$candidate" ] || continue
-          if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
-            RCU_PATCH="$candidate"
-            break
-          fi
-        done
-        if [ -z "$RCU_PATCH" ]; then
-          echo "::error::No Sultan RCU unbound patch applies to $KERNEL_VERSION (kernel/rcu/tree.c)"
-          exit 1
-        fi
-        echo "Applying $RCU_PATCH"
-        patch -p1 --forward < "$RCU_PATCH"
-        
-        echo "Patching Sultan kernfs stack buffer optimization (kernfs_stackbuf_$KERNEL_VERSION)"
-        KERNFS_PATCH=""
-        for candidate in "$KERNEL_PATCHES_FOLDER/common/kernfs_stackbuf_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/kernfs_stackbuf_"$KERNEL_VERSION"_*.patch; do
-          [ -f "$candidate" ] || continue
-          if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
-            KERNFS_PATCH="$candidate"
-            break
-          fi
-        done
-        if [ -z "$KERNFS_PATCH" ]; then
-          echo "::error::No Sultan kernfs stack buffer patch applies to $KERNEL_VERSION (fs/kernfs/file.c)"
-          exit 1
-        fi
-        echo "Applying $KERNFS_PATCH"
-        patch -p1 --forward < "$KERNFS_PATCH"
         
         echo "✅ Optimisation Patches applied"
         echo "::endgroup::"

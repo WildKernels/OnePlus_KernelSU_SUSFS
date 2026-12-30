@@ -10,6 +10,12 @@
 # Layering for config fields (later layers win):
 #   defaults -> kmi_defaults[<android>-<kernel>] -> branch_defaults[<branch>]
 #     -> device blacklist_profile -> device overrides
+##
+# opt: a boolean (all optimisation groups on/off) or an object with
+# per-group booleans, e.g.  opt: {fair: false, kernfs_stackbuf: false}
+# Valid subkeys: mem_ops, misc, schedutil, fair, force_schedutil,
+# rcu_unbound, kernfs_stackbuf. Objects deep-merge over lower layers
+# (missing subkeys inherit); a uniform result is emitted as true/false.
 #
 # Emergency hand-edit of a generated JSON still builds fine (CI reads JSON),
 # but the next generation overwrites it. After such an edit, resync this file

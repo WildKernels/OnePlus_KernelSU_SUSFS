@@ -49,7 +49,7 @@ SCHEMA = {
     "disk_cleanup": {"type": "bool"},
     "hmbird": {"type": "bool"},
     "susfs": {"type": "bool"},
-    "opt": {"type": "bool"},
+    "opt": {"type": "optgroup"},
     "ds": {"type": "bool"},
     "bbg": {"type": "bool"},
     "bbr": {"type": "bool"},
@@ -71,6 +71,21 @@ CONFIGURED_FIELDS = [n for n, sp in SCHEMA.items()
                      if not sp.get("identity") and sp.get("type") != "blacklist"]
 BOOL_FIELDS = {n for n, sp in SCHEMA.items() if sp.get("type") == "bool"}
 
+# opt (type "optgroup"): optimisation patch groups in the workflow OP_OPT
+# step, each independently toggleable. A plain bool at any layer means
+# "all groups on/off"; an object deep-merges over lower layers per subkey.
+# Uniform results collapse back to a bool in generated JSON, so devices
+# that never use the object form keep "opt": true/false unchanged.
+OPT_FIELDS = [
+    "mem_ops",          # mem/lib patch chain (optimized_mem_operations ...)
+    "misc",             # named one-off patches (limitation scaling, silence_* ...)
+    "schedutil",        # Sultan schedutil
+    "fair",             # Sultan fair (+ PELT)
+    "force_schedutil",  # cpufreq force-schedutil
+    "rcu_unbound",      # Sultan RCU unbound workqueues
+    "kernfs_stackbuf",  # Sultan kernfs on-stack write buffer
+]
+
 HEADER = """\
 # devices.yml - SINGLE SOURCE OF TRUTH for device configs (configs/*.json).
 #
@@ -84,6 +99,12 @@ HEADER = """\
 # Layering for config fields (later layers win):
 #   defaults -> kmi_defaults[<android>-<kernel>] -> branch_defaults[<branch>]
 #     -> device blacklist_profile -> device overrides
+##
+# opt: a boolean (all optimisation groups on/off) or an object with
+# per-group booleans, e.g.  opt: {fair: false, kernfs_stackbuf: false}
+# Valid subkeys: mem_ops, misc, schedutil, fair, force_schedutil,
+# rcu_unbound, kernfs_stackbuf. Objects deep-merge over lower layers
+# (missing subkeys inherit); a uniform result is emitted as true/false.
 #
 # Emergency hand-edit of a generated JSON still builds fine (CI reads JSON),
 # but the next generation overwrites it. After such an edit, resync this file
@@ -112,6 +133,42 @@ def as_bool(value):
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() in ("true", "1", "yes")
+
+
+def validate_opt_value(value, where):
+    """opt must be a bool or an object over OPT_FIELDS; fail loudly otherwise"""
+    if isinstance(value, bool):
+        return
+    if isinstance(value, dict):
+        unknown = sorted(set(value) - set(OPT_FIELDS))
+        if unknown:
+            sys.exit(f"{where}: opt uses unknown subkey(s) {unknown}; valid subkeys: {OPT_FIELDS}")
+        return
+    sys.exit(f"{where}: opt must be a boolean or an object, got {type(value).__name__}: {value!r}")
+
+
+def opt_config(layers):
+    """Effective opt value from layer dicts (later wins, objects deep-merge)."""
+    cur = {}
+    for layer in layers:
+        if not layer or "opt" not in layer:
+            continue
+        value = layer["opt"]
+        if isinstance(value, bool):
+            cur = {f: value for f in OPT_FIELDS}
+        elif isinstance(value, dict):
+            for key in OPT_FIELDS:
+                if key in value:
+                    cur[key] = as_bool(value[key])
+        else:
+            validate_opt_value(value, "opt")  # exits with a message
+    for f in OPT_FIELDS:
+        cur.setdefault(f, True)
+    if all(cur.values()):
+        return True
+    if not any(cur.values()):
+        return False
+    return {f: cur[f] for f in OPT_FIELDS}
 
 
 def kmi_key(android_version, kernel_version):
@@ -243,13 +300,17 @@ def dump_devices_yml(root, data):
 
 
 def render_config(entry, data):
-    merged = dict(data.get("defaults") or {})
-    merged.update((data.get("kmi_defaults") or {}).get(
+    layers = [data.get("defaults") or {}]
+    layers.append((data.get("kmi_defaults") or {}).get(
         kmi_key(entry["android_version"], entry["kernel_version"]), {}))
-    merged.update((data.get("branch_defaults") or {}).get(s(entry["branch"]), {}))
+    layers.append((data.get("branch_defaults") or {}).get(s(entry["branch"]), {}))
+    layers.append(entry.get("overrides") or {})
+    merged = dict(layers[0])
+    for layer in layers[1:]:
+        merged.update(layer)
     if entry.get("blacklist_profile"):
         merged["blacklist_profile"] = entry["blacklist_profile"]
-    merged.update(entry.get("overrides") or {})
+    opt_value = opt_config(layers)
 
     profiles = data.get("blacklist_profiles") or {}
     cfg = {}
@@ -258,6 +319,8 @@ def render_config(entry, data):
             cfg[field] = s(entry[field])
         elif field == "blacklist_modules":
             cfg[field] = merged.get("blacklist_modules") or profiles[merged.get("blacklist_profile", "common")]
+        elif field == "opt":
+            cfg[field] = opt_value
         elif field in BOOL_FIELDS:
             cfg[field] = as_bool(merged[field])
         else:
@@ -311,6 +374,9 @@ def main():
     if unknown:
         sys.exit(f"devices.yml uses field(s) not in SCHEMA: {sorted(unknown)}; "
                  "add them to SCHEMA in this script first")
+    for layer in layers:
+        if "opt" in layer:
+            validate_opt_value(layer["opt"], "devices.yml")
     for entry in data.get("devices", []):
         available = set(data.get("defaults") or {})
         available |= set((data.get("kmi_defaults") or {}).get(
