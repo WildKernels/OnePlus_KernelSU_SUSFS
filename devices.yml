@@ -79,6 +79,10 @@ branch_defaults:
     blacklist_profile: dimensity8000-9000
   wild/mt6991:
     zyc_compiler: ''
+  wild/sm8475:
+    plc: true
+  wild/sm8550:
+    plc: true
   wild/sm8735:
     zyc_compiler: ''
   wild/sm8845:
@@ -181,6 +185,7 @@ devices:
   overrides:
     c_compiler: kernel_platform/prebuilts/clang/host/linux-x86/clang-r458507/bin
     disk_cleanup: true
+    plc: false
 - model: OP11r
   soc: waipio
   branch: wild/sm8475
@@ -190,6 +195,7 @@ devices:
   os_version: A14
   overrides:
     disk_cleanup: true
+    plc: false
 - model: OP12
   soc: pineapple
   branch: wild/sm8650
@@ -214,8 +220,6 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP-ACE-2-5.10.209
   soc: waipio
   branch: wild/sm8475
@@ -223,8 +227,6 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP-ACE-2-PRO
   soc: kalama
   branch: wild/sm8550
@@ -232,8 +234,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP-ACE-2-PRO-5.15.149
   soc: kalama
   branch: wild/sm8550
@@ -241,8 +241,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP-ACE-2V
   soc: dimensity9000
   branch: wild/mt6983
@@ -266,6 +264,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: false
 - model: OP-ACE-3-5.15.149
   soc: kalama
   branch: wild/sm8550
@@ -273,6 +273,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: false
 - model: OP-ACE-3-PRO
   soc: pineapple
   branch: wild/sm8650
@@ -484,8 +486,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP-OPEN-5.15.149
   soc: kalama
   branch: wild/sm8550
@@ -493,8 +493,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP-PAD-2-PRO
   soc: sun
   branch: wild/sm8750
@@ -624,8 +622,6 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP10t-5.10.209
   soc: waipio
   branch: wild/sm8475
@@ -633,6 +629,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
+  overrides:
+    plc: false
 - model: OP10t-5.10.226
   soc: waipio
   branch: wild/sm8475
@@ -640,8 +638,6 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP11
   soc: kalama
   branch: wild/sm8550
@@ -649,8 +645,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP11-5.15.149
   soc: kalama
   branch: wild/sm8550
@@ -658,8 +652,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP11r
   soc: waipio
   branch: wild/sm8475
@@ -667,8 +659,6 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP11r-5.10.209
   soc: waipio
   branch: wild/sm8475
@@ -676,8 +666,6 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
-  overrides:
-    plc: true
 - model: OP12
   soc: pineapple
   branch: wild/sm8650
@@ -701,6 +689,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: false
 - model: OP12r-5.15.149
   soc: kalama
   branch: wild/sm8550
@@ -708,6 +698,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: false
 - model: OP13-6.6.30
   soc: sun
   branch: wild/sm8750
@@ -780,8 +772,6 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A16
-  overrides:
-    plc: true
 - model: OP-ACE-2-PRO
   soc: kalama
   branch: wild/sm8550
@@ -789,8 +779,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
-  overrides:
-    plc: true
 - model: OP-ACE-2V
   soc: dimensity9000
   branch: wild/mt6983
@@ -807,6 +795,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: false
 - model: OP-ACE-3-5.15.167
   soc: kalama
   branch: wild/sm8550
@@ -814,6 +804,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: false
 - model: OP-ACE-3-PRO
   soc: pineapple
   branch: wild/sm8650
@@ -1062,8 +1054,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
-  overrides:
-    plc: true
 - model: OP-OPEN-5.15.167
   soc: kalama
   branch: wild/sm8550
@@ -1071,8 +1061,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
-  overrides:
-    plc: true
 - model: OP-PAD-2-MT6991
   soc: dimensity9400
   branch: wild/mt6991
@@ -1227,8 +1215,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
-  overrides:
-    plc: true
 - model: OP11-5.15.167
   soc: kalama
   branch: wild/sm8550
@@ -1236,8 +1222,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
-  overrides:
-    plc: true
 - model: OP11-5.15.180
   soc: kalama
   branch: wild/sm8550
@@ -1245,8 +1229,6 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
-  overrides:
-    plc: true
 - model: OP11r
   soc: waipio
   branch: wild/sm8475
@@ -1254,8 +1236,6 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A16
-  overrides:
-    plc: true
 - model: OP12
   soc: pineapple
   branch: wild/sm8650
@@ -1277,6 +1257,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: false
 - model: OP12r-5.15.167
   soc: kalama
   branch: wild/sm8550
@@ -1284,6 +1266,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: false
 - model: OP12r-5.15.180
   soc: kalama
   branch: wild/sm8550
@@ -1291,6 +1275,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: false
 - model: OP13
   soc: sun
   branch: wild/sm8750
