@@ -76,9 +76,19 @@ BOOL_FIELDS = {n for n, sp in SCHEMA.items() if sp.get("type") == "bool"}
 # "all groups on/off"; an object deep-merges over lower layers per subkey.
 # Uniform results collapse back to a bool in generated JSON, so devices
 # that never use the object form keep "opt": true/false unchanged.
+# Groups are listed in first-appearance order in the OP_OPT step; patches
+# are grouped by category there and applied in OPT_FIELDS order (Sultan
+# groups last, as before). Within a group the original relative order is
+# kept: the cpufreq patches share drivers/cpufreq/cpufreq.c, so their
+# order matters; every other patch touches a file no other patch touches.
 OPT_FIELDS = [
-    "mem_ops",          # mem/lib patch chain (optimized_mem_operations ...)
-    "misc",             # named one-off patches (limitation scaling, silence_* ...)
+    "lib",              # optimized_mem_operations, memcmp, clear_page, int_sqrt ...
+    "vm",               # cache pressure, wakeup/gc/freeze timeouts, wakelocks, hot buddy
+    "net",              # force_tcp_nodelay, increase_sk_mem_packets
+    "fs",               # f2fs congestion/fsync blocks, ext4 commit age
+    "cpufreq",          # min-freq scaling limits, cpu scan order, s2idle, unlikely-wrap
+    "misc",             # reduce_pci_pme_wakeups (leftovers)
+    "silence",          # silence_*_logspam
     "schedutil",        # Sultan schedutil
     "fair",             # Sultan fair (+ PELT)
     "force_schedutil",  # cpufreq force-schedutil
@@ -102,8 +112,9 @@ HEADER = """\
 ##
 # opt: a boolean (all optimisation groups on/off) or an object with
 # per-group booleans, e.g.  opt: {fair: false, kernfs_stackbuf: false}
-# Valid subkeys: mem_ops, misc, schedutil, fair, force_schedutil,
-# rcu_unbound, kernfs_stackbuf. Objects deep-merge over lower layers
+# Valid subkeys: lib, vm, net, fs, cpufreq, misc, silence, schedutil,
+# fair, force_schedutil, rcu_unbound, kernfs_stackbuf. Objects
+# deep-merge over lower layers
 # (missing subkeys inherit); a uniform result is emitted as true/false.
 #
 # Emergency hand-edit of a generated JSON still builds fine (CI reads JSON),

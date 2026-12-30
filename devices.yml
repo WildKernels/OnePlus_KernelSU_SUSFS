@@ -13,8 +13,9 @@
 ##
 # opt: a boolean (all optimisation groups on/off) or an object with
 # per-group booleans, e.g.  opt: {fair: false, kernfs_stackbuf: false}
-# Valid subkeys: mem_ops, misc, schedutil, fair, force_schedutil,
-# rcu_unbound, kernfs_stackbuf. Objects deep-merge over lower layers
+# Valid subkeys: lib, vm, net, fs, cpufreq, misc, silence, schedutil,
+# fair, force_schedutil, rcu_unbound, kernfs_stackbuf. Objects
+# deep-merge over lower layers
 # (missing subkeys inherit); a uniform result is emitted as true/false.
 #
 # Emergency hand-edit of a generated JSON still builds fine (CI reads JSON),
@@ -65,8 +66,20 @@ kmi_defaults:
     rust_compiler: kernel_platform/prebuilts/rust/linux-x86/1.82.0/bin
     rust_build: true
     disk_cleanup: true
+    opt:
+      lib: true
+      vm: true
+      net: true
+      fs: true
+      cpufreq: true
+      misc: true
+      silence: true
+      schedutil: true
+      fair: false
+      force_schedutil: true
+      rcu_unbound: true
+      kernfs_stackbuf: true
     bbr3: false
-    opt: { fair: false }
   android17-6.18:
     lto: none
     c_compiler: kernel_platform/prebuilts/clang/host/linux-x86/clang-r584948c/bin
