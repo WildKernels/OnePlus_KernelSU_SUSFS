@@ -66,6 +66,7 @@ kmi_defaults:
     rust_build: true
     disk_cleanup: true
     bbr3: false
+    opt: { fair: false }
   android17-6.18:
     lto: none
     c_compiler: kernel_platform/prebuilts/clang/host/linux-x86/clang-r584948c/bin

@@ -15,7 +15,15 @@
   "disk_cleanup": false,
   "hmbird": false,
   "susfs": true,
-  "opt": true,
+  "opt": {
+    "mem_ops": true,
+    "misc": true,
+    "schedutil": true,
+    "fair": false,
+    "force_schedutil": true,
+    "rcu_unbound": true,
+    "kernfs_stackbuf": true
+  },
   "ds": true,
   "bbg": true,
   "bbr": true,
