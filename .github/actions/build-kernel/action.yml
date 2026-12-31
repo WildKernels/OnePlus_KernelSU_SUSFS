@@ -2551,6 +2551,8 @@ runs:
           echo ""
         fi
         
+        eval "$(bash "$GITHUB_WORKSPACE/scripts/gkcache.sh" enable "$OUT/.config")"
+        
         BUILD_START=$(date +%s)
         set -o pipefail
         
@@ -2576,6 +2578,13 @@ runs:
         echo "BUILD_START=$BUILD_START" >> "$GITHUB_ENV"
         echo "BUILD_END=$BUILD_END" >> "$GITHUB_ENV"
         echo "BUILD_TIME=$BUILD_TIME" >> "$GITHUB_ENV"
+
+        if [ -s "$RUNNER_TEMP/gk-stats" ]; then
+          echo "genksyms cache: hits $(tr -cd h < "$RUNNER_TEMP/gk-stats" | wc -c), misses $(tr -cd m < "$RUNNER_TEMP/gk-stats" | wc -c), bypass $(tr -cd b < "$RUNNER_TEMP/gk-stats" | wc -c)"
+        fi
+        if [ -s "$OUT/Module.symvers" ]; then
+          echo "CRC fingerprint: $(sha256sum < "$OUT/Module.symvers" | cut -c1-16) (Module.symvers)"
+        fi
         
         IMG="$OUT/arch/arm64/boot/Image"
         if [ ! -f "$IMG" ]; then
@@ -2719,6 +2728,14 @@ runs:
         # on a cache hit, so unused restored entries are removed here. Use the
         # "s" suffix because older ccache fallbacks do not accept "h".
         ccache --evict-older-than 43200s
+        # Prune stale gkcache entries (only legs where gkcache was enabled
+        # have this dir): hits touch their entry, so entries untouched for
+        # 30+ days are dead keys from old trees/salts. ccache's own eviction
+        # ignores the nms-gk subdir, hence the explicit prune. Deleting an
+        # entry only ever costs a future miss/recompute, never correctness.
+        if [ -d "$CCACHE_DIR/nms-gk" ]; then
+          find "$CCACHE_DIR/nms-gk" -type f -mtime +30 -delete
+        fi
         find "$CCACHE_DIR" -type d -empty -delete
         if [ "${{ inputs.debug }}" == "true" ]; then
           if [ -f "${{ env.CCACHE_LOGFILE }}" ]; then
