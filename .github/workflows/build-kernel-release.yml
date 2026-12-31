@@ -1398,6 +1398,7 @@ jobs:
             ["android14-6.1"]="${{ needs.set-op-model.outputs.susfs_hash_android14_6_1 }}"
             ["android15-6.6"]="${{ needs.set-op-model.outputs.susfs_hash_android15_6_6 }}"
             ["android16-6.12"]="${{ needs.set-op-model.outputs.susfs_hash_android16_6_12 }}"
+            ["android17-6.18"]="${{ needs.set-op-model.outputs.susfs_hash_android17_6_18 }}"
           )
           
           # List of GKI versions present in this run
