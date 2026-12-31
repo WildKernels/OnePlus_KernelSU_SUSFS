@@ -1373,7 +1373,7 @@ runs:
         }
 
         # 1. Clean any stale reject or backup files
-        find . -name "*.rej" -o -name "*.orig" -delete
+        find . \( -name '*.rej' -o -name '*.orig' \) -delete
 
         # 2. Try applying MAIN_PATCH cleanly
         if can_apply "$MAIN_PATCH"; then
