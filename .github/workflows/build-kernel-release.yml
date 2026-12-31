@@ -688,14 +688,36 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
-      - name: Upload KSU manager artifact
+      - name: Upload KSUN manager APK
         uses: actions/upload-artifact@v7
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSUN' }}
         with:
-          name: ksu-manager
-          path: ./manager-apks/*.apk
+          path: |
+            ./manager-apks/*.apk
+            !./manager-apks/*spoofed*.apk
           archive: false
           retention-days: 90
-          if-no-files-found: warn
+          if-no-files-found: ignore
+
+      - name: Upload KSUN spoofed manager APK
+        uses: actions/upload-artifact@v7
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSUN' }}
+        with:
+          path: ./manager-apks/*spoofed*.apk
+          archive: false
+          retention-days: 90
+          if-no-files-found: ignore
+
+      - name: Upload KSU manager APK
+        uses: actions/upload-artifact@v7
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSU' }}
+        with:
+          path: |
+            ./manager-apks/*.apk
+            !./manager-apks/*_gradle.apk
+          archive: false
+          retention-days: 90
+          if-no-files-found: ignore
 
   prepare_upstream_sources:
     name: Prepare upstream patch sources (download once)
