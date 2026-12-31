@@ -1075,7 +1075,6 @@ jobs:
             SETTINGS=(
               "CCACHE_DIR=$CACHE_DIR"
               "CCACHE_MAXSIZE=12G"
-              "CCACHE_COMPILERCHECK=content"
               "CCACHE_BASEDIR=${GITHUB_WORKSPACE}"
               "CCACHE_NOHASHDIR=true"
               "CCACHE_IGNOREOPTIONS=--sysroot*"

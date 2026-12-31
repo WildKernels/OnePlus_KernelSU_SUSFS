@@ -637,6 +637,11 @@ runs:
         
         CLANG_VERSION="$("$CLANG_BIN/clang" --version | head -n1)"
         echo "CLANG_VERSION=$CLANG_VERSION" >> "$GITHUB_ENV"
+        # Hash the full clang version string instead of the compiler binary.
+        # CCACHE_COMPILERCHECK=content hashes the whole clang binary on every
+        # invocation; the toolchain is pinned per cache key, so the version
+        # string is a safe and much cheaper identity.
+        echo "CCACHE_COMPILERCHECK=string:${CLANG_VERSION}" >> "$GITHUB_ENV"
         
         echo "Derive Clang fingerprint"
         
