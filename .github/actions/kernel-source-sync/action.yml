@@ -52,6 +52,7 @@ runs:
         
         MAX_WORKERS = (os.cpu_count() or 2) * 4
         NPROC = int(subprocess.check_output("nproc", shell=True).strip())
+        STAGING_PARENT = os.environ.get("RUNNER_TEMP") or None
         TARGET_REPO = "${{ github.repository }}"
         TOOLCHAIN_MAP = {
             "clang/host/linux-x86": "clang",
@@ -61,7 +62,7 @@ runs:
             "AnyKernel3": "AnyKernel3"
         }
         DEBUG = os.environ.get("DEBUG", "false").lower() == "true"
-        # Multi-part toolchains are multi-GB and stage in /dev/shm; never stage two at once
+        # Multi-part toolchains are multi-GB; never stage two at once (bounds disk + bandwidth)
         PARTS_DOWNLOAD_SEMAPHORE = threading.Semaphore(1)
         aria_quiet_flags = "--console-log-level=error --summary-interval=0" if not DEBUG else ""
         
@@ -91,7 +92,7 @@ runs:
                 # mkdtemp guarantees a unique staging dir per attempt; the old
                 # hash(name) % 1000000 naming could collide between two parallel
                 # tasks, whose rmtree/cleanup would delete each other's files.
-                shm_workspace = tempfile.mkdtemp(prefix="sync-", dir="/dev/shm")
+                staging_workspace = tempfile.mkdtemp(prefix="sync-", dir=STAGING_PARENT)
                 parts_lock_held = False
                 
                 print(f"Syncing: {name} -> {path}")
@@ -111,7 +112,7 @@ runs:
                         check_single = f"curl -IsL {curl_headers} --retry 10 --connect-timeout 30 --max-time 120 -o /dev/null -w '%{{http_code}}' {BASE_URL}/{base_filename}"
                         if subprocess.check_output(check_single, shell=True, timeout=180).decode().strip() == "200":
                             if DEBUG: print(f"  [CACHE] Downloading single file: {base_filename}")
-                            aria_cmd = f"aria2c -x16 -s16 -k1M -j16 --retry-wait=5 --max-tries=10 -d {shm_workspace} --file-allocation=none {aria_quiet_flags} {aria2_headers} -o {base_filename} {BASE_URL}/{base_filename}"
+                            aria_cmd = f"aria2c -x16 -s16 -k1M -j16 --retry-wait=5 --max-tries=10 -d {staging_workspace} --file-allocation=none {aria_quiet_flags} {aria2_headers} -o {base_filename} {BASE_URL}/{base_filename}"
                             subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG, timeout=2700)
                             found_in_cache = True
                         else:
@@ -136,7 +137,7 @@ runs:
                                         f.write(f"{part_url}\n  out={p_name}\n")
                                 
                                 aria_bulk_cmd = (
-                                    f"aria2c -x16 -s16 -k1M -j16 --retry-wait=5 --max-tries=10 -d {shm_workspace} --file-allocation=none "
+                                    f"aria2c -x16 -s16 -k1M -j16 --retry-wait=5 --max-tries=10 -d {staging_workspace} --file-allocation=none "
                                     f"{aria_quiet_flags} {aria2_headers} "
                                     f"--input-file={input_file_path}"
                                 )
@@ -151,25 +152,25 @@ runs:
                             print(f"::warning::Toolchain {base_filename} not in toolchain-cache bucket; falling back to direct upstream download (run mirror-toolchains to re-populate the cache)")
                     
                     if found_in_cache:
-                        parts = sorted(glob.glob(os.path.join(shm_workspace, f"*.part*")))
-                        source = f"cat {' '.join(parts)} | " if parts else f"cat {os.path.join(shm_workspace, base_filename)} | "
+                        parts = sorted(glob.glob(os.path.join(staging_workspace, f"*.part*")))
+                        source = f"cat {' '.join(parts)} | " if parts else f"cat {os.path.join(staging_workspace, base_filename)} | "
                         extract_cmd = f"{source} tar -I 'pigz -p {NPROC} -b 256' -x --record-size=1M --no-same-owner -C {path} {strip}"
                         subprocess.run(extract_cmd, shell=True, check=True, timeout=900)
                     else:
                         direct_file = f"dynamic_file.tar.gz"
-                        archive_path = os.path.join(shm_workspace, direct_file)
+                        archive_path = os.path.join(staging_workspace, direct_file)
                         
                         req_headers = aria2_headers
                         if "git.codelinaro.org" in url:
                             req_headers += "--header='Referer: https://git.codelinaro.org/' "
                         
                         if label:
-                            # Direct toolchain archives can be multi-GB and stage in
-                            # /dev/shm; serialize like cache-parts downloads so parallel
-                            # legs cannot exhaust it (finally: releases the semaphore).
+                            # Direct toolchain archives can be multi-GB; serialize
+                            # like cache-parts downloads so parallel legs cannot
+                            # exhaust disk/bandwidth (finally: releases the semaphore).
                             PARTS_DOWNLOAD_SEMAPHORE.acquire()
                             parts_lock_held = True
-                        aria_cmd = f"aria2c -x1 -s1 --allow-overwrite=true --retry-wait=3 --max-tries=10 -d {shm_workspace} -o {direct_file} {aria_quiet_flags} {req_headers} '{url}'"
+                        aria_cmd = f"aria2c -x1 -s1 --allow-overwrite=true --retry-wait=3 --max-tries=10 -d {staging_workspace} -o {direct_file} {aria_quiet_flags} {req_headers} '{url}'"
                         if DEBUG: print(f"  [DIRECT] Fetching: {url}")
                         subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG, timeout=2700)
                         extract_cmd = f"tar -I 'pigz -p {NPROC} -b 256' -x --record-size=1M -f {archive_path} -C {path} {strip}"
@@ -193,8 +194,8 @@ runs:
                 finally:
                     if parts_lock_held:
                         PARTS_DOWNLOAD_SEMAPHORE.release()
-                    if os.path.exists(shm_workspace):
-                        shutil.rmtree(shm_workspace, ignore_errors=True)
+                    if os.path.exists(staging_workspace):
+                        shutil.rmtree(staging_workspace, ignore_errors=True)
             return False
         
         global_start = time.time()
