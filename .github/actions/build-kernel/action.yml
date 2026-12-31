@@ -124,7 +124,7 @@ runs:
         echo "ACTION_REF=$ACTION_REF_VAL" >> $GITHUB_ENV
 
     - name: 📥 Checkout Code
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
       with:
         repository: ${{ env.ACTION_REPO }}
         ref: ${{ env.ACTION_REF }}
@@ -3066,7 +3066,7 @@ runs:
         retention-days: 90
 
     - name: 📥 Checkout Code
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
       if: always() && steps.build_kernel_step.conclusion == 'success'
       with:
         path: main-source
