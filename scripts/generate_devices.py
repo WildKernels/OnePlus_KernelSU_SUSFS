@@ -215,11 +215,24 @@ def build_devices_data(root):
     max_bl = max(bl_counts.values())
     bl_profiles = {}
     blacklist_profiles = {}
-    for string, count in bl_counts.most_common():
+    # Deterministic order (count desc, then the string itself) so that the
+    # profile that keeps a contested base name does not depend on the order
+    # configs happen to be scanned in.
+    for string, count in sorted(bl_counts.items(), key=lambda kv: (-kv[1], kv[0])):
         if count < 2:
             continue
         socs = {c["soc"] for _, c in configs if c["blacklist_modules"] == string}
-        name = blacklist_profile_name(count, max_bl, socs)
+        base_name = blacklist_profile_name(count, max_bl, socs)
+        # Base names are NOT guaranteed unique: every list tied for the
+        # highest count derives "common", and distinct lists used by the
+        # same SoC set derive the same SoC-based name. Suffix collisions
+        # ("common-2", "canoe-2", ...) instead of overwriting, so every
+        # list stays reachable under its own profile name.
+        name = base_name
+        suffix = 2
+        while name in blacklist_profiles:
+            name = f"{base_name}-{suffix}"
+            suffix += 1
         bl_profiles[string] = name
         blacklist_profiles[name] = string
 
@@ -295,13 +308,39 @@ def build_devices_data(root):
             entry["overrides"] = overrides
         devices.append(entry)
 
-    return {
+    data = {
         "defaults": defaults,
         "kmi_defaults": kmi_defaults,
         "branch_defaults": branch_defaults,
         "blacklist_profiles": blacklist_profiles,
         "devices": devices,
     }
+
+    # Round-trip guard: --import must be lossless for blacklist_modules.
+    # The layering above can in principle point a device at the wrong
+    # profile (e.g. a losing name collision), which would silently
+    # regenerate that device with another list's modules. Resolve every
+    # device through render_config here and fail BEFORE devices.yml is
+    # written if any device would come back with a different list.
+    # Keyed by the full identity tuple: model alone is not unique (the
+    # same model can appear in several OS dirs with different lists).
+    originals = {tuple(c[f] for f in IDENTITY_FIELDS): c["blacklist_modules"]
+                 for _, c in configs}
+    mismatches = []
+    for entry in devices:
+        expected = originals[tuple(entry[f] for f in IDENTITY_FIELDS)]
+        try:
+            resolved = render_config(entry, data)["blacklist_modules"]
+        except KeyError as exc:
+            resolved = f"<missing blacklist profile: {exc}>"
+        if resolved != expected:
+            mismatches.append(
+                f"{entry['os_version']}/{entry['model']}: expected {expected!r}, "
+                f"import would resolve to {resolved!r}")
+    if mismatches:
+        sys.exit("--import would be lossy for blacklist_modules; "
+                 "refusing to overwrite devices.yml:\n  " + "\n  ".join(mismatches))
+    return data
 
 
 def dump_devices_yml(root, data):
