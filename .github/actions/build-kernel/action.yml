@@ -2709,10 +2709,11 @@ runs:
         ccache -c
         
         echo "Perform ccache eviction!"
-        # 0.5 days = 12 Hrs. Delete cache unused in 12 hrs. 12 hrs is considered for safety.
-        # Yes. ccache uses mtime as a store of time due to cross compatibility with different OS.
-        find "$CCACHE_DIR" -type f -mtime +0.5 -delete
-        # Remove empty layout subdirectories
+        # Evict cache entries not used in the last 12h. Restored entries are
+        # touched to 1 day old before the build and ccache refreshes the mtime
+        # on a cache hit, so unused restored entries are removed here. Use the
+        # "s" suffix because older ccache fallbacks do not accept "h".
+        ccache --evict-older-than 43200s
         find "$CCACHE_DIR" -type d -empty -delete
         if [ "${{ inputs.debug }}" == "true" ]; then
           if [ -f "${{ env.CCACHE_LOGFILE }}" ]; then
