@@ -667,23 +667,25 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Download KSUN Manager
-        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@345c7dbc43a7efb9307f2f7193820c02a9a9e85f
+        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@14d7b868c21523a6bbb87efc0fae481c2fc7ae48
         if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSUN' }}
         with:
           ksu-type: ksun
           dist-dir: ./manager-apks
           simplified-file-name: false
+          fallback-to-latest: false
           commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
       - name: Download KSU Manager
-        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@345c7dbc43a7efb9307f2f7193820c02a9a9e85f
+        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@14d7b868c21523a6bbb87efc0fae481c2fc7ae48
         if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSU' }}
         with:
           ksu-type: ksu
           dist-dir: ./manager-apks
           simplified-file-name: false
+          fallback-to-latest: false
           commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
