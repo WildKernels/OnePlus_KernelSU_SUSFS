@@ -922,10 +922,23 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p artifacts prev-abi
-          PREV_TAG=$(gh release list --limit 5 --json tagName,isDraft --jq '[.[] | select(.isDraft == false)][0].tagName // empty' 2>/dev/null || true)
-          if [ -n "$PREV_TAG" ] && gh release download "$PREV_TAG" --pattern abi-symvers.tar.gz --dir prev-abi >/dev/null 2>&1; then
+          
+          PREV_TAGS=$(gh release list --repo "${{ github.repository }}" --limit 10 --json tagName,isDraft --jq '[.[] | select(.isDraft == false) | .tagName][0:5][]' || true)
+          found=""
+          for tag in $PREV_TAGS; do
+            for attempt in 1 2; do
+              if gh release download "$tag" --repo "${{ github.repository }}" --pattern abi-symvers.tar.gz --dir prev-abi; then
+                found="$tag"
+                break 2
+              fi
+              sleep 3
+            done
+            echo "::warning::Release $tag has no usable abi-symvers.tar.gz (or download failed); trying older release"
+          done
+
+          if [ -n "$found" ]; then
             cp prev-abi/abi-symvers.tar.gz artifacts/abi-prev-symvers.tar.gz
-            echo "::notice::Previous ABI symvers taken from release $PREV_TAG"
+            echo "::notice::Previous ABI symvers taken from release $found"
           else
             echo "::warning::No previous release abi-symvers.tar.gz found; previous-release ABI comparison will be skipped for this run"
             tar -czf artifacts/abi-prev-symvers.tar.gz -C prev-abi .
