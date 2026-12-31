@@ -1087,9 +1087,13 @@ jobs:
               "CCACHE_INODECACHE=true"
               "CCACHE_IS_KERNEL_COMPILING=true"
               "CCACHE_UMASK=002"
-              "CCACHE_LOGFILE=${CCACHE_LOG}"
               "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,pch_defines,system_headers,locale"
             )
+            # CCACHE_LOGFILE is only set for debug builds: it makes ccache
+            # write a per-invocation log (tens of MB for a kernel build).
+            if [ "${{ inputs.debug }}" = "true" ]; then
+              SETTINGS+=("CCACHE_LOGFILE=${CCACHE_LOG}")
+            fi
             
             for setting in "${SETTINGS[@]}"; do
               export "$setting"

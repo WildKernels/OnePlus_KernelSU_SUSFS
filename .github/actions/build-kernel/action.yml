@@ -2714,9 +2714,6 @@ runs:
         find "$CCACHE_DIR" -type f -mtime +0.5 -delete
         # Remove empty layout subdirectories
         find "$CCACHE_DIR" -type d -empty -delete
-
-        cp "${{ env.CCACHE_LOGFILE }}" "$CCACHE_DIR"
-        
         if [ "${{ inputs.debug }}" == "true" ]; then
           if [ -f "${{ env.CCACHE_LOGFILE }}" ]; then
             echo "Rename ccache log"
