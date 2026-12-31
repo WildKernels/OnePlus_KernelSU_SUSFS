@@ -144,18 +144,7 @@ jobs:
           
           echo "ksu_options_normalized=$ksu_options_normalized" >> $GITHUB_OUTPUT
           
-          echo "[" > matrix.json
-          mapfile -t all_json_files < <(find configs/ -name "*.json" -print0 | xargs -0 -n1)
-          for i in "${!all_json_files[@]}"; do
-            file="${all_json_files[$i]}"
-            if [ -f "$file" ]; then
-              jq -r '.' "$file" >> matrix.json
-              if [ $((i+1)) -lt ${#all_json_files[@]} ]; then
-                echo "," >> matrix.json
-              fi
-            fi
-          done
-          echo "]" >> matrix.json
+          jq -s '.' configs/*/*.json > matrix.json
           
           jq_filter="."
 
