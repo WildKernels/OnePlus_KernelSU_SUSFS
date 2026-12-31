@@ -1058,6 +1058,66 @@ RULES: tuple[Rule, ...] = (
         ),
     ),
 
+    # --- Restore stock vendor hook missing from the OnePlus source drop -
+    # Google's A15-6.6.118 ACK has android_vh_mm_get_zone_mark; the OnePlus
+    # 13 source drop does not. ColorOS 17 post-OTA modules
+    # (oplus_bsp_zram_opt) reference __tracepoint_android_vh_mm_get_zone_mark:
+    # normal Android skips a failed module, but recovery first-stage init
+    # (e.g. AERA) treats one failed module as fatal and hangs at the logo.
+    # Restore the stock hook (declaration + pgdat_balanced() call + GPL
+    # export), ported from ox1d3x3/Op13_Susfs_kernel 17c9615.
+    Rule(
+        rule_id="a15-66-118-restore-vh-mm-get-zone-mark",
+        stage=2,
+        targets=(Target("android15-6.6", min_sublevel=118, max_sublevel=118),),
+        when=lambda ctx: (
+            lacks_regex(ctx, "include/trace/hooks/vmscan.h", r"DECLARE_HOOK\(android_vh_mm_get_zone_mark,")
+            or lacks_regex(ctx, "mm/vmscan.c", r"\btrace_android_vh_mm_get_zone_mark\s*\(")
+            or lacks_regex(ctx, "drivers/android/vendor_hooks.c", r"EXPORT_TRACEPOINT_SYMBOL_GPL\(android_vh_mm_get_zone_mark\);")
+        ),
+        description="Restore stock android_vh_mm_get_zone_mark vendor hook missing from OnePlus 6.6.118 source",
+        edit=Composite(
+            edits=(
+                InsertRelative(
+                    relative_path="include/trace/hooks/vmscan.h",
+                    anchors=(r"^#endif /\* _TRACE_HOOK_VMSCAN_H \*/$",),
+                    before=True,
+                    payload=(
+                        "DECLARE_HOOK(android_vh_mm_get_zone_mark,",
+                        "\tTP_PROTO(struct zone *zone, unsigned long *mark),",
+                        "\tTP_ARGS(zone, mark));",
+                    ),
+                ),
+                ReplaceRegex(
+                    relative_path="mm/vmscan.c",
+                    pattern=(
+                        r"([ \t]*else\n"
+                        r"[ \t]*mark = high_wmark_pages\(zone\);\n)"
+                        r"(?:[ \t]*\n)*"
+                        r"(?:[ \t]*trace_android_vh_mm_get_zone_mark\(zone, &mark\);\n(?:[ \t]*\n)*)?"
+                        r"([ \t]*)if \(zone_watermark_ok_safe\(zone, order, mark, highest_zoneidx\)\)"
+                    ),
+                    replacement=(
+                        r"\1"
+                        "\n"
+                        r"\2trace_android_vh_mm_get_zone_mark(zone, &mark);\n"
+                        "\n"
+                        r"\2if (zone_watermark_ok_safe(zone, order, mark, highest_zoneidx))"
+                    ),
+                    must_find=True,
+                    expected_count=1,
+                ),
+                InsertRelative(
+                    relative_path="drivers/android/vendor_hooks.c",
+                    anchors=(r"^EXPORT_TRACEPOINT_SYMBOL_GPL\(android_vh_mm_customize_file_is_tiny\);$",),
+                    payload=(
+                        "EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_mm_get_zone_mark);",
+                    ),
+                ),
+            ),
+        ),
+    ),
+
     # --- Version-agnostic, purely reactive rule ----------------------------
     Rule(
         rule_id="vma-pad-start-fallback",
