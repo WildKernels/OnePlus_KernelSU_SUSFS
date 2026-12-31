@@ -660,6 +660,43 @@ jobs:
           retention-days: 1
           if-no-files-found: warn
 
+  prepare_ksu_manager:
+    name: Prepare KSU manager APK (download once)
+    needs: set-op-model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download KSUN Manager
+        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@345c7dbc43a7efb9307f2f7193820c02a9a9e85f
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSUN' }}
+        with:
+          ksu-type: ksun
+          dist-dir: ./manager-apks
+          simplified-file-name: false
+          commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Download KSU Manager
+        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@345c7dbc43a7efb9307f2f7193820c02a9a9e85f
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSU' }}
+        with:
+          ksu-type: ksu
+          dist-dir: ./manager-apks
+          simplified-file-name: false
+          commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Upload KSU manager artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ksu-manager
+          path: ./manager-apks/*.apk
+          archive: false
+          retention-days: 90
+          if-no-files-found: warn
+
   prepare_upstream_sources:
     name: Prepare upstream patch sources (download once)
     needs: set-op-model
@@ -1323,23 +1360,16 @@ jobs:
           merge-multiple: true
           skip-decompress: true
 
-      - name: Download KSUN Manager
-        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@f3dc3e69c6a9f734ddf800224bb7396af3f3771d
-        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type  == 'KSUN' }}
-        with:
-          ksu-type: ksun
-          dist-dir: ./downloaded-artifacts
-          commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
-          github-token: ${{ env.GH_TOKEN }}
-
-      - name: Download KSU Manager
-        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@f3dc3e69c6a9f734ddf800224bb7396af3f3771d
-        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type  == 'KSU' }}
-        with:
-          ksu-type: ksu
-          dist-dir: ./downloaded-artifacts
-          commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
-          github-token: ${{ env.GH_TOKEN }}
+      # The manager APK arrives with the other artifacts (prepare_ksu_manager
+      # fetches it once per run, for release and non-release runs alike).
+      # Hard-gate releases on its presence, as before: never publish a
+      # release without the matching manager.
+      - name: Verify KSU manager APK downloaded
+        run: |
+          if ! find ./downloaded-artifacts -maxdepth 1 -name '*.apk' -print -quit | grep -q .; then
+            echo "::error::No KSU manager APK in downloaded artifacts (prepare_ksu_manager failed?); refusing to publish a release without the matching manager"
+            exit 1
+          fi
 
       - name: 📝 Generate Device List and Final Release Notes
         id: generate-notes
