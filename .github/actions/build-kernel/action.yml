@@ -1854,21 +1854,21 @@ runs:
         fi
 
         if [ "${OP_OPT_FORCE_SCHEDUTIL:-true}" = "true" ]; then
-          echo "Patching cpufreq force schedutil (cpufreq_force_schedutil_$KERNEL_VERSION)"
-          GOVERNOR_PATCH=""
-          for candidate in "$KERNEL_PATCHES_FOLDER/common/cpufreq_force_schedutil_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/cpufreq_force_schedutil_"$KERNEL_VERSION"_*.patch; do
-            [ -f "$candidate" ] || continue
-            if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
-              GOVERNOR_PATCH="$candidate"
-              break
-            fi
-          done
-          if [ -z "$GOVERNOR_PATCH" ]; then
-            echo "::error::No cpufreq force-schedutil patch applies to $KERNEL_VERSION (drivers/cpufreq/cpufreq.c)"
-            exit 1
+          # Userspace now: inject sys.boot_completed scaling_governor
+          # writes into KERNEL_SU_RC instead of hooking
+          # store_scaling_governor() in cpufreq.c. boot_completed runs
+          # after the vendor "on boot" governor writes, so a one-shot
+          # write there is enough (performance/powersave policies are
+          # left untouched by apply.sh).
+          # See kernel_patches/common/wild-boot-tweaks/apply.sh.
+          echo "Injecting force-schedutil boot tweaks into init.rc (wild-boot-tweaks:schedutil)"
+          if [ "${{ inputs.ksu_type }}" = "KSU" ]; then
+            KSU_TREE="$KSU_FOLDER"
+          else
+            KSU_TREE="$KSUN_FOLDER"
           fi
-          echo "Applying $GOVERNOR_PATCH"
-          patch -p1 --forward < "$GOVERNOR_PATCH"
+          chmod +x "$KERNEL_PATCHES_FOLDER/common/wild-boot-tweaks/apply.sh"
+          "$KERNEL_PATCHES_FOLDER/common/wild-boot-tweaks/apply.sh" "$KSU_TREE" schedutil
         else
           echo "⏭️ Skipping cpufreq force schedutil (opt.force_schedutil=false)"
         fi
@@ -2221,6 +2221,19 @@ runs:
 
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e MQ_IOSCHED_ADIOS
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e MQ_IOSCHED_DEFAULT_ADIOS
+
+        # MQ_IOSCHED_DEFAULT_ADIOS alone does not survive boot: vendor rc
+        # (/vendor/etc/init/hw/init.qti.kernel.rc "on boot") rewrites every
+        # /sys/block/*/queue/scheduler to bfq. Write adios at
+        # sys.boot_completed via KERNEL_SU_RC injection (usbadb_gate-style).
+        # See kernel_patches/common/wild-boot-tweaks/apply.sh.
+        if [ "${{ inputs.ksu_type }}" = "KSU" ]; then
+          KSU_TREE="$KSU_FOLDER"
+        else
+          KSU_TREE="$KSUN_FOLDER"
+        fi
+        chmod +x "$KERNEL_PATCHES_FOLDER/common/wild-boot-tweaks/apply.sh"
+        "$KERNEL_PATCHES_FOLDER/common/wild-boot-tweaks/apply.sh" "$KSU_TREE" adios
 
         echo "✅ ADIOS I/O Scheduler applied"
         echo "::endgroup::"
