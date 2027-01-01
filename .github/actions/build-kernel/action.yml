@@ -1854,12 +1854,14 @@ runs:
         fi
 
         if [ "${OP_OPT_FORCE_SCHEDUTIL:-true}" = "true" ]; then
-          # Userspace now: inject sys.boot_completed scaling_governor
-          # writes into KERNEL_SU_RC instead of hooking
-          # store_scaling_governor() in cpufreq.c. boot_completed runs
-          # after the vendor "on boot" governor writes, so a one-shot
-          # write there is enough (performance/powersave policies are
-          # left untouched by apply.sh).
+          # Userspace now: inject a KERNEL_SU_RC service into init.rc
+          # instead of hooking store_scaling_governor() in cpufreq.c.
+          # The service starts at sys.boot_completed, waits, sleeps
+          # 15s, then writes schedutil to every cpufreq policy: a
+          # plain write at boot_completed lost to a post-boot
+          # governor writer on-device (governor stayed uag), so the
+          # delayed write lands after boot-time writers. Later
+          # PowerHAL/user governor changes are not fought.
           # See kernel_patches/common/wild-boot-tweaks/apply.sh.
           echo "Injecting force-schedutil boot tweaks into init.rc (wild-boot-tweaks:schedutil)"
           if [ "${{ inputs.ksu_type }}" = "KSU" ]; then
@@ -2224,8 +2226,10 @@ runs:
 
         # MQ_IOSCHED_DEFAULT_ADIOS alone does not survive boot: vendor rc
         # (/vendor/etc/init/hw/init.qti.kernel.rc "on boot") rewrites every
-        # /sys/block/*/queue/scheduler to bfq. Write adios at
-        # sys.boot_completed via KERNEL_SU_RC injection (usbadb_gate-style).
+        # /sys/block/*/queue/scheduler to bfq, and a post-boot writer
+        # re-applies it after boot_completed. Start a KERNEL_SU_RC
+        # service (usbadb_gate-style) that sleeps 15s past
+        # boot_completed, then writes adios to every scheduler.
         # See kernel_patches/common/wild-boot-tweaks/apply.sh.
         if [ "${{ inputs.ksu_type }}" = "KSU" ]; then
           KSU_TREE="$KSU_FOLDER"
