@@ -2587,9 +2587,13 @@ runs:
         if [ -s "$RUNNER_TEMP/gk-stats" ]; then
           echo "genksyms cache: hits $(tr -cd h < "$RUNNER_TEMP/gk-stats" | wc -c), misses $(tr -cd m < "$RUNNER_TEMP/gk-stats" | wc -c), bypass $(tr -cd b < "$RUNNER_TEMP/gk-stats" | wc -c)"
         fi
-        if [ -s "$OUT/Module.symvers" ]; then
-          echo "CRC fingerprint: $(sha256sum < "$OUT/Module.symvers" | cut -c1-16) (Module.symvers)"
-        fi
+        
+        for symvers in "$OUT/Module.symvers" "$OUT/vmlinux.symvers"; do
+          if [ -s "$symvers" ]; then
+            echo "CRC fingerprint: $(sha256sum < "$symvers" | cut -c1-16) ($(basename "$symvers"))"
+            break
+          fi
+        done
         
         IMG="$OUT/arch/arm64/boot/Image"
         if [ ! -f "$IMG" ]; then
