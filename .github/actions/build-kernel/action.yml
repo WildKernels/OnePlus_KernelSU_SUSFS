@@ -2123,7 +2123,7 @@ runs:
           wild/sm8550|wild/sm7550)
             patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/droidspaces/fix_sysvipc_kabi_1_2_3.patch"
             ;;
-          wild/sm8450|wild/sm8475|wild/mt6895|wild/mt6983|wild/mt6789)
+          wild/sm8450|wild/sm8475|wild/mt6895|wild/mt6983|wild/mt6789|wild/mt6835)
             if [ "$ANDROID_VER" = "android12" ] && [ "$KERNEL_VER" = "5.10" ]; then
               patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/droidspaces/fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
               patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/droidspaces/fix_abi_padding_for_posix_mqueue.patch"
