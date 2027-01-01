@@ -2699,9 +2699,9 @@ runs:
           # -> skip GKI CRC-changed for those generic refs;
           # previous-release comparison remains.
           GKI_CHANGED_SCOPE="full"
-          if [[ "$GKI_REF" != */android/abi_gki_aarch64.* && ( "$OP_BRANCH" == wild/mt* || "$OP_BRANCH" == "wild/sm8975" ) ]]; then
-            GKI_CHANGED_SCOPE="none"
-          fi
+          # if [[ "$GKI_REF" != */android/abi_gki_aarch64.* && ( "$OP_BRANCH" == wild/mt* || "$OP_BRANCH" == "wild/sm8975" ) ]]; then
+          #   GKI_CHANGED_SCOPE="none"
+          # fi
           ARGS+=(--gki-changed-scope "$GKI_CHANGED_SCOPE")
           for rel in gki/aarch64/symbols/base gki/aarch64/symbols/oplus android/abi_gki_aarch64 android/abi_gki_aarch64_oplus; do
             if [ -f "$COMMON_KERNEL_FOLDER/$rel" ]; then
