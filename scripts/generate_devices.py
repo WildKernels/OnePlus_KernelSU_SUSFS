@@ -62,6 +62,7 @@ SCHEMA = {
     "plc": {"type": "bool"},
     "usbadb_gate": {"type": "bool"},
     "adios": {"type": "bool"},
+    "usba": {"type": "bool"},
     "blacklist_modules": {"type": "blacklist"},
     "uname": {},
 }

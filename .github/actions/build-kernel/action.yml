@@ -182,6 +182,7 @@ runs:
         plc="$OP_PLC"
         usbadb_gate="$OP_USBADB_GATE"
         adios="$OP_ADIOS"
+        usba="$OP_USBA"
         blacklist_modules="$OP_BLACKLIST_MODULES"
         optimize='${{ inputs.optimize_level }}'
         mlgo='${{ inputs.mlgo }}'
@@ -365,6 +366,12 @@ runs:
           errors+=("Input 'adios' cannot be empty")
         elif [[ "$adios" != "true" && "$adios" != "false" ]]; then
           errors+=("Input 'adios' contains invalid characters. Allowed: 'true' or 'false'. Got: '$adios'")
+        fi
+
+        if [[ -z "$usba" ]]; then
+          errors+=("Input 'usba' cannot be empty")
+        elif [[ "$usba" != "true" && "$usba" != "false" ]]; then
+          errors+=("Input 'usba' contains invalid characters. Allowed: 'true' or 'false'. Got: '$usba'")
         fi
         
         case "$optimize" in
@@ -2249,6 +2256,112 @@ runs:
         echo "✅ ADIOS I/O Scheduler applied"
         echo "::endgroup::"
 
+    - name: Add USB Arsenal kernel patches
+      if: ${{ env.OP_USBA == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Add USB Arsenal kernel patches"
+        cd "$COMMON_KERNEL_FOLDER"
+
+        # Vendored upstream sets live in kernel_patches/common/usb-arsenal
+        # (see SOURCE.md there for provenance + version mapping). Upstream
+        # ships no 6.18 set: 6.18 takes the 6.12 set. Variant subdirs
+        # (e.g. 5.15/sm8550, 6.1/samsung) excluded, top level only.
+        case "$KERNEL_VER" in
+          "5.10") PATCH_DIR="5.10" ;;
+          "5.15") PATCH_DIR="5.15" ;;
+          "6.1") PATCH_DIR="6.1" ;;
+          "6.6") PATCH_DIR="6.6" ;;
+          "6.12"|"6.18") PATCH_DIR="6.12" ;;
+          *)
+            echo "::error::USB Arsenal not configured for kernel $KERNEL_VER (supported: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18)"
+            exit 1
+            ;;
+        esac
+        USBA_FOLDER="$KERNEL_PATCHES_FOLDER/common/usb-arsenal"
+        SRC="$USBA_FOLDER/$PATCH_DIR"
+        if [ ! -d "$SRC" ]; then
+          echo "::error::USB Arsenal patches not found: $SRC"
+          exit 1
+        fi
+        echo "USB-Arsenal: kernel $KERNEL_VER -> common/usb-arsenal/$PATCH_DIR"
+
+        # Legacy f_hid layout (predates the cdev_device_add refactor):
+        # upstream 0006 has no target there, use the compat patch instead
+        # (from the sister GKI repo, vendored under fixups/).
+        LEGACY_PATCH=""
+        if [ "$KERNEL_VER" = "5.15" ] \
+           && [ -f drivers/usb/gadget/function/f_hid.c ] \
+           && ! grep -q 'cdev_device_add' drivers/usb/gadget/function/f_hid.c; then
+          LEGACY_PATCH="$USBA_FOLDER/fixups/android13-5.15-legacy/0006-usb-gadget-f_hid-don-t-call-cdev_init-while-cdev-in-.patch"
+          echo "USB-Arsenal: legacy f_hid layout detected - using compatibility 0006"
+        fi
+
+        CHECK="$USBA_FOLDER/usb_arsenal_already_present.py"
+        APPLIED=0
+        SKIPPED=0
+        FAILED=()
+        mapfile -t PATCHES < <(find "$SRC" -maxdepth 1 -name '*.patch' | sort)
+        if [ "${#PATCHES[@]}" -eq 0 ]; then
+          echo "::error::no USB Arsenal patches under $SRC"
+          exit 1
+        fi
+        for p in "${PATCHES[@]}"; do
+          name="$(basename "$p")"
+          use="$p"
+          if [ -n "$LEGACY_PATCH" ] && [ "$name" = "$(basename "$LEGACY_PATCH")" ]; then
+            use="$LEGACY_PATCH"
+            echo "  using compatibility patch: $name"
+          fi
+          if patch -p1 --forward --dry-run -f < "$use" >/dev/null 2>&1; then
+            patch -p1 --forward -f < "$use" >/dev/null
+            APPLIED=$((APPLIED + 1))
+            echo "  applied: $name"
+          elif python3 "$CHECK" "$use" >/dev/null 2>&1; then
+            SKIPPED=$((SKIPPED + 1))
+            echo "  skipped (already in this tree): $name"
+          else
+            # Partial apply: take the hunks that fit, discard rejects, then
+            # accept only if the patch is now effectively present.
+            patch -p1 --forward -f -r /dev/null < "$use" >/dev/null 2>&1 || true
+            if python3 "$CHECK" "$use" >/dev/null 2>&1; then
+              APPLIED=$((APPLIED + 1))
+              echo "  partially applied: $name"
+            else
+              FAILED+=("$name")
+              echo "  NOT APPLIED: $name"
+              patch -p1 --forward --dry-run -f < "$use" 2>&1 \
+                | grep -E 'FAILED|Hunk|Reversed|Skipping' | head -6 | sed 's/^/    /' || true
+            fi
+          fi
+        done
+        echo "USB-Arsenal: $APPLIED applied, $SKIPPED already present, ${#FAILED[@]} not applied"
+        if [ "${#FAILED[@]}" -gt 0 ]; then
+          echo "::error::USB Arsenal patches did not apply: ${FAILED[*]}"
+          exit 1
+        fi
+        if [ "$APPLIED" -eq 0 ] && [ "$SKIPPED" -eq 0 ]; then
+          echo "::error::no USB Arsenal patch applied - the $PATCH_DIR mapping is wrong"
+          exit 1
+        fi
+
+        # Gadget/NAT configs from the vendored fragment (single source of
+        # truth). RNDIS left GKI after 5.10, so only enable it there.
+        while IFS= read -r line; do
+          sym="${line%%#*}"
+          sym="$(printf '%s' "$sym" | tr -d ' \t\r')"
+          [ -n "$sym" ] || continue
+          cfg="${sym%%=*}"
+          if [ "$cfg" = "CONFIG_USB_CONFIGFS_RNDIS" ] && [ "$KERNEL_VER" != "5.10" ]; then
+            continue
+          fi
+          "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e "${cfg#CONFIG_}"
+        done < "$USBA_FOLDER/usb-arsenal.fragment"
+
+        echo "✅ USB Arsenal kernel patches applied"
+        echo "::endgroup::"
+
     - name: Add Build based configs
       shell: bash
       run: |
@@ -2992,6 +3105,7 @@ runs:
           echo "Oplus PLC Support: ${{ env.OP_PLC }}"
           echo "USB based ADB gating support: ${{ env.OP_USBADB_GATE }}"
           echo "ADIOS I/O Scheduler: ${{ env.OP_ADIOS }}"
+          echo "USB Arsenal: ${{ env.OP_USBA }}"
           echo ""
           echo "Image SHA256: ${{ steps.collect_stats.outputs.image_sha256 }}"
           echo "AnyKernel3 ZIP SHA256: ${{ steps.create_zip.outputs.zip_sha256 }}"
@@ -3063,6 +3177,7 @@ runs:
           echo "| **Oplus PLC Support** | ${{ env.OP_PLC }} |"
           echo "| **USB based ADB gating support** | ${{ env.OP_USBADB_GATE }} |"
           echo "| **ADIOS I/O Scheduler** | ${{ env.OP_ADIOS }} |"
+          echo "| **USB Arsenal** | ${{ env.OP_USBA }} |"
           
           echo ""
           echo "### 📊 Build Metrics"

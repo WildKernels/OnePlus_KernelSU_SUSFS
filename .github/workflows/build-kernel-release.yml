@@ -1494,7 +1494,7 @@ jobs:
             feature_flags=$(jq -r --arg MODEL "$model" --arg ORIG_MODEL "$possible_orig_model" --arg OS "$os_ver" '
               ([ .[] | select(.model == $ORIG_MODEL and .os_version == $OS) ][0]) //
               ([ .[] | select(.model == $MODEL      and .os_version == $OS) ][0]) |
-              "\(.hmbird // false)\t\(.susfs // false)\t\(.bbr // false)\t\(.bbr3 // false)\t\(.bbg // false)\t\(.ttl // false)\t\(.ip_set // false)\t\(.unicode // false)\t\(.ds // false)\t\(.ntsync // false)\t\(.sdp900ma // false)\t\(.plc // false)\t\(.usbadb_gate // false)\t\(.adios // false)"
+              "\(.hmbird // false)\t\(.susfs // false)\t\(.bbr // false)\t\(.bbr3 // false)\t\(.bbg // false)\t\(.ttl // false)\t\(.ip_set // false)\t\(.unicode // false)\t\(.ds // false)\t\(.ntsync // false)\t\(.sdp900ma // false)\t\(.plc // false)\t\(.usbadb_gate // false)\t\(.adios // false)\t\(.usba // false)"
             ' <<< "$JSON_BUILD_DATA")
             
             features=()
@@ -1503,7 +1503,7 @@ jobs:
               echo "Warning: No JSON entry found for model: $model" >&2
               features_str="N/A"
             else
-              IFS=$'\t' read -r hmbird susfs bbr bbr3 bbg ttl ip_set unicode ds ntsync sdp900ma plc usbadb_gate adios <<< "$feature_flags"
+              IFS=$'\t' read -r hmbird susfs bbr bbr3 bbg ttl ip_set unicode ds ntsync sdp900ma plc usbadb_gate adios usba <<< "$feature_flags"
               
               # Build features string based on boolean values
               [[ "$hmbird" == "true" ]] && features+=("🐦 HMBIRD")
@@ -1520,6 +1520,7 @@ jobs:
               [[ "$plc" == "true" ]] && features+=("🔌 Oplus PLC Support")
               [[ "$usbadb_gate" == "true" ]] && features+=("♆♆ USB-ADB Gate")
               [[ "$adios" == "true" ]] && features+=("🧭 ADIOS I/O Scheduler")
+              [[ "$usba" == "true" ]] && features+=("🧰 USB Arsenal")
               
               total=${#features[@]}
               if [ $total -eq 0 ]; then
@@ -1681,6 +1682,7 @@ jobs:
           - **NTSync** - Provide high-performance, low-latency synchronization primitives compatible with the Windows NT kernel API
           - **Faster SDP charging** - Allow 900mA instead of 500mA for (SDP) USB data ports. (Host data port must support 900ma[USB 3.0 ports])
           - **Oplus PLC (Bypass Charging) Support** - Enables plc_support dt only. Requires the [oplus_bypass_charging module](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) for the settings options to control it. [5.10/5.15 kernels only]
+          - **USB Arsenal** - USB mass-storage/CD-ROM device, NCM/RNDIS network gadget with NAT tethering, and HID keyboard/mouse (requires the USB Arsenal app)
           
           ---
           
@@ -1754,6 +1756,7 @@ jobs:
           - Allow 900mA instead of 500mA for (SDP) USB data ports.
           - Oplus PLC (Bypass Charging) Support ([oplus_bypass_charging](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) required)
           - USB-ADB Gating
+          - USB Arsenal Support
           
           ### Previous Releases
           See [Releases Page](${{ github.server_url }}/${{ github.repository }}/releases)
@@ -1766,6 +1769,7 @@ jobs:
           - **KernelSU Team** - Root solution
           - **simonpunk** - SUSFS development
           - **OnePlus** - Kernel source code
+          - **ravindu644** - USB Arsenal & Droidspaces
           - **Community Contributors** - Testing and feedback
           
           ---

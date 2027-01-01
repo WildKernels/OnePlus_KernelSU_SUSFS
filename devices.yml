@@ -47,6 +47,7 @@ defaults:
   plc: false
   usbadb_gate: true
   adios: true
+  usba: true
   uname: OP-WILD
   blacklist_profile: common
 kmi_defaults:
