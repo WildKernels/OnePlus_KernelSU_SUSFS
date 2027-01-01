@@ -1604,6 +1604,7 @@ jobs:
           fi
           cat << EOF >> release_notes.md
           | **SUSFS Version** | \`$SUSFS_BASE_VERSION\` |
+          | **ADIOS Version** | \`v4.0.0-rc1\` |
           | **kernel_patches Commit** | \`${{ needs.set-op-model.outputs.kernel_patches_resolved_hash }}\` |
           | **Optimization Level** | \`$OPTIMIZE_LEVEL\` |
           | **MLGO** | \`$MLGO\` |
@@ -1673,6 +1674,7 @@ jobs:
           - **MGLO** - Machine Learning-Guided Optimization to generate better optimisated images
           - **ccache-accelerated builds** - Faster compilation times
           - **Optimisation Patches** - Memory, I/O, CPU scheduler, network and other general tunings
+          - **ADIOS I/O Scheduler (v4.0.0-rc1)** - Adaptive I/O scheduler for lower latency under storage load (default elevator; not available on 6.1.57/6.1.75 kernels)
           
           ### 🔧 System Features
           - **TMPFS_XATTR** - Extended attributes for tmpfs (Mountify support)
@@ -1756,6 +1758,7 @@ jobs:
           - Allow 900mA instead of 500mA for (SDP) USB data ports.
           - Oplus PLC (Bypass Charging) Support ([oplus_bypass_charging](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) required)
           - USB-ADB Gating
+          - ADIOS I/O Scheduler v4.0.0-rc1
           - USB Arsenal Support
           
           ### Previous Releases
@@ -1768,6 +1771,7 @@ jobs:
           - **KernelSU Next Team** - Root solution
           - **KernelSU Team** - Root solution
           - **simonpunk** - SUSFS development
+          - **firelzrd** - ADIOS
           - **OnePlus** - Kernel source code
           - **ravindu644** - USB Arsenal & Droidspaces
           - **Community Contributors** - Testing and feedback

@@ -87,7 +87,7 @@ Flashing this kernel will not void your warranty, but there is always a risk of 
 - 🔌 **Faster SDP charging**: Allow 900mA instead of 500mA for (SDP) USB data ports. (Host data port must support 900ma[USB 3.0 ports])
 - 🔌 **Oplus PLC (Bypass Charging) Support**: Enables plc_support dt only. Requires the [oplus_bypass_charging module](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) for the settings options to control it. [5.10/5.15 kernels only]
 - ♆♆ **USB-ADB Gating**: Control adb state based on USB connection state
-- 🧭 **ADIOS I/O Scheduler**: Adaptive I/O scheduler for lower latency under storage load (default elevator; not available on 6.1.57/6.1.75 kernels)
+- 🧭 **ADIOS I/O Scheduler (v4.0.0-rc1)**: Adaptive I/O scheduler for lower latency under storage load (default elevator; not available on 6.1.57/6.1.75 kernels)
 - 🧰 **USB Arsenal Support**: Turn your phone into a USB mass-storage/CD-ROM device, NCM/RNDIS network gadget with NAT tethering, and HID keyboard/mouse (requires the [USB Arsenal](https://github.com/ravindu644/USB-Arsenal) app)
 
 ---
